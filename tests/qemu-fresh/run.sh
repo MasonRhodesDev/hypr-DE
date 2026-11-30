@@ -42,6 +42,7 @@ CIDATA_ISO="$WORKDIR/cidata.iso"
 SSH_PUB="${HYPR_DE_SSH_PUB:-$HOME/.ssh/id_ed25519.pub}"
 SSH_KEY="${HYPR_DE_SSH_KEY:-$HOME/.ssh/id_ed25519}"
 PASSWORD="${HYPR_DE_PASSWORD:-hyprde}"
+GUEST_USER="${HYPR_DE_GUEST_USER:-hyprde}"
 if [ "${HYPR_DE_HEADLESS:-0}" = 1 ]; then
     DISPLAY_MODE=none
 else
@@ -101,8 +102,8 @@ EOF
 #cloud-config
 hostname: $VMNAME
 users:
-  - name: mason
-    gecos: Mason
+  - name: $GUEST_USER
+    gecos: hypr-DE test
     groups: [wheel]
     shell: /bin/bash
     sudo: ALL=(ALL) NOPASSWD:ALL
@@ -140,6 +141,7 @@ write_files:
       TimeoutStartSec=1h
       StandardOutput=journal+console
       StandardError=journal+console
+      Environment=GUEST_USER=$GUEST_USER
       ExecStart=/usr/local/sbin/hypr-de-firstboot.sh
       RemainAfterExit=yes
 
@@ -200,7 +202,7 @@ start_vm() {
     port_guard
     [ -f "$OVERLAY" ] || { echo "no overlay; run: $0 reset" >&2; exit 1; }
     [ -f "$CIDATA_ISO" ] || { echo "no cidata.iso; run: $0 reset" >&2; exit 1; }
-    echo "== QEMU $VMNAME (SSH 127.0.0.1:$SSH_PORT, mason / $PASSWORD)"
+    echo "== QEMU $VMNAME (SSH 127.0.0.1:$SSH_PORT, $GUEST_USER / $PASSWORD)"
     echo "   first-boot installer log: /var/log/get-hypr-de.log"
     if [ "${1:-}" = background ]; then
         # shellcheck disable=SC2046
@@ -220,7 +222,7 @@ guest_ssh() {
         -o ServerAliveCountMax=3 \
         -o BatchMode=yes \
         -p "$SSH_PORT" -i "$SSH_KEY" \
-        mason@127.0.0.1 "$@"
+        "$GUEST_USER@127.0.0.1" "$@"
 }
 
 wait_ssh() {
@@ -302,9 +304,9 @@ wait_session() {
     echo "== waiting for a live Hyprland session"
     local i
     for i in $(seq 1 60); do
-        if guest_ssh 'pgrep -u mason -x Hyprland >/dev/null' 2>/dev/null; then
+        if guest_ssh "pgrep -u $GUEST_USER -x Hyprland >/dev/null" 2>/dev/null; then
             echo "   session up ($i)"
-            guest_ssh 'for _ in $(seq 1 30); do pgrep -u mason -x waybar >/dev/null && break; sleep 1; done' 2>/dev/null || true
+            guest_ssh "for _ in \$(seq 1 30); do pgrep -u $GUEST_USER -x waybar >/dev/null && break; sleep 1; done" 2>/dev/null || true
             return 0
         fi
         sleep 2

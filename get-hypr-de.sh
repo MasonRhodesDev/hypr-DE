@@ -79,7 +79,7 @@ install_arch() {
     key=$(mktemp)
     fetch "$KEY_URL" "$key"
     got=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')
-    [ "$got" = "$KEY_FPR" ] || die "mason repo key fingerprint mismatch (got $got)"
+    [ "$got" = "$KEY_FPR" ] || die "hypr-DE repo key fingerprint mismatch (got $got)"
     pacman-key --add "$key"
     pacman-key --lsign-key "$KEY_FPR"
     rm -f "$key"
