@@ -8,6 +8,7 @@ LOCK_CONF=/etc/hypr-de/lock.conf
 FAILSAFE=terminate
 FALLBACKS='swaylock -f|gtklock -d|hyprlock &'
 VERIFY_TRIES=20
+IDLE_WARNING=10
 JOURNAL_SOCKET=/run/systemd/journal/stdout
 LOCKERS='vigil-lock swaylock gtklock hyprlock waylock'
 LOCK_TIMEOUT=10
@@ -171,6 +172,12 @@ load_policy() {
             failsafe)     case "$value" in terminate|warn|none) FAILSAFE=$value ;; esac ;;
             fallbacks)    FALLBACKS=$value ;;
             verify_tries) case "$value" in ''|*[!0-9]*) ;; *) VERIFY_TRIES=$value ;; esac ;;
+            idle_warning)
+                case "$value" in
+                    [0-9]|[1-5][0-9]|60) IDLE_WARNING=$value ;;
+                    *) log "ignoring idle_warning=$value in $LOCK_CONF: not a whole number of seconds from 0 to 60" ;;
+                esac
+                ;;
         esac
     done < "$LOCK_CONF"
 }
@@ -479,16 +486,7 @@ case "${1:-}" in
         exit
         ;;
     --idle)
-        warn=${VIGIL_IDLE_WARNING_SECONDS:-10}
-        case "$warn" in
-            ''|*[!0-9]*)
-                log "ignoring VIGIL_IDLE_WARNING_SECONDS='$warn': not a whole number of seconds"
-                warn=10
-                ;;
-        esac
-        warn=${warn#"${warn%%[!0]*}"}
-        [ -n "$warn" ] || warn=0
-        set -- --idle $((LOCK_TIMEOUT + warn)) --wait --warn "$warn"
+        set -- --idle $((LOCK_TIMEOUT + IDLE_WARNING)) --wait --warn "$IDLE_WARNING"
         ;;
     --sleep)
         set -- --sleep "$LOCK_TIMEOUT" --wait --no-warn
