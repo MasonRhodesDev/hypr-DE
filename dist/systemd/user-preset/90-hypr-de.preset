@@ -6,7 +6,6 @@ enable waybar.service
 enable swaybg.service
 enable waybar-reload.path
 enable wayland-env-guard.path
-enable wayland-env-guard.timer
 enable hyprland-configreload-listener.service
 enable hypr-de-prime-theme.service
 enable udiskie.service
