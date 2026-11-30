@@ -5,6 +5,7 @@ import json
 import os
 import signal
 import subprocess
+import tempfile
 import time
 from collections import deque
 
@@ -73,10 +74,26 @@ def close_special_except(keep: str | None) -> None:
             hyprctl("dispatch", f'hl.dsp.workspace.toggle_special({lua_str(name.removeprefix("special:"))})')
 
 
-def ensure_webhelper_patch() -> None:
+def replace_file(path: str, content: str, mode: int) -> None:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=f".{os.path.basename(path)}.")
     try:
-        with open(WEBHELPER_WRAP) as f:
+        with os.fdopen(fd, "w") as f:
+            f.write(content)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except OSError:
+        os.unlink(tmp)
+        raise
+
+
+def ensure_webhelper_patch() -> None:
+    path = os.path.realpath(WEBHELPER_WRAP)
+    try:
+        with open(path) as f:
             content = f.read()
+            mode = os.fstat(f.fileno()).st_mode & 0o7777
     except OSError:
         return
     if CEF_RECOVER_FLAG in content:
@@ -86,8 +103,7 @@ def ensure_webhelper_patch() -> None:
         log("webhelper patch: exec line not found, skipping")
         return
     try:
-        with open(WEBHELPER_WRAP, "w") as f:
-            f.write(content.replace(target, f"{target} {CEF_RECOVER_FLAG}"))
+        replace_file(path, content.replace(target, f"{target} {CEF_RECOVER_FLAG}"), mode)
         log("webhelper patch: re-applied crash-limit flag (effective next launch)")
     except OSError as e:
         log(f"webhelper patch failed: {e}")
@@ -122,7 +138,7 @@ def under_steam_launch(pid: int | None) -> bool:
             return False
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
-                if b"SteamLaunch" in f.read():
+                if b"SteamLaunch" in f.read().split(b"\0"):
                     return True
             with open(f"/proc/{pid}/stat") as f:
                 stat = f.read()
