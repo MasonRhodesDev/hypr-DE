@@ -1041,11 +1041,11 @@ done
 if grep -F "action = 'off'" "$conf" | grep -q .; then
     echo "hypridle.conf: a raw dpms-off dispatch bypasses the lock checks" >&2; exit 1
 fi
-want_cmds='after_sleep_cmd=hyprctl dispatch "hl.dsp.dpms({ action = '"'"'on'"'"' })"
+want_cmds='after_sleep_cmd=@LIBEXECDIR@/dpms-on.sh
 before_sleep_cmd=@LIBEXECDIR@/lock-cmd.sh --sleep
 lock_cmd=@LIBEXECDIR@/lock-cmd.sh
+on-resume=@LIBEXECDIR@/dpms-on.sh
 on-resume=@LIBEXECDIR@/idle-suspend.sh --cancel
-on-resume=hyprctl dispatch "hl.dsp.dpms({ action = '"'"'on'"'"' })"
 on-timeout=@LIBEXECDIR@/dpms-off-if-locked.sh
 on-timeout=@LIBEXECDIR@/idle-suspend.sh
 on-timeout=@LIBEXECDIR@/lock-cmd.sh --idle'
@@ -1055,6 +1055,21 @@ got_cmds=$(sed -n 's/^[[:space:]]*\(on-timeout\|on-resume\|after_sleep_cmd\|befo
     echo "hypridle.conf: the set of commands hypridle runs changed" >&2
     printf 'expected:\n%s\nactual:\n%s\n' "$want_cmds" "$got_cmds" >&2
     exit 1; }
+
+unpinned=$(sed -n 's/^[[:space:]]*\(on-timeout\|on-resume\|after_sleep_cmd\|before_sleep_cmd\|lock_cmd\|condition_cmd\)=//p' "$conf" \
+    | grep -v '^@LIBEXECDIR@/' || true)
+[ -z "$unpinned" ] || {
+    echo "hypridle.conf: every command must be a libexec script that pins PATH, not resolved on hypridle's PATH:" >&2
+    printf '%s\n' "$unpinned" >&2; exit 1; }
+grep -o '@LIBEXECDIR@/[^ ]*' "$conf" | sed 's|^@LIBEXECDIR@/||' | sort -u > "$work/hypridle-scripts"
+while read -r script; do
+    grep -q '^PATH=/usr/local/bin:/usr/bin:/bin; export PATH$' "$root/dist/libexec/$script" || {
+        echo "hypridle.conf runs $script, which must pin PATH to root-owned directories" >&2; exit 1; }
+done < "$work/hypridle-scripts"
+mk_libexec dpms-on.sh
+: > "$LOCK_POLICY_LOG"
+"$work/dpms-on.sh"
+assert_log 'hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 
 mk_libexec idle-suspend.sh
 : > "$LOCK_POLICY_LOG"
