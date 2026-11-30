@@ -1,6 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 
+MAX_SOCKETS=8
 UNITS=(hypridle.service)
 RETIRED=(waybar-watchdog.timer wayland-env-guard.timer)
 
@@ -12,17 +13,31 @@ run_as() {
 }
 
 session_locked() {
-    local sock sig answer
-    for sock in "$2"/hypr/*/.socket.sock; do
-        [ -S "$sock" ] || continue
+    local hypr=$2/hypr sock sig answer listed
+    local socks=()
+    if [[ -L "$hypr" ]]; then
+        echo "hypr-DE: the Hyprland directory of $1 is a symlink; treating the session as locked"
+        return 0
+    fi
+    [[ -e "$hypr" ]] || return 1
+    mapfile -d '' -t -n $((MAX_SOCKETS + 1)) socks < <(timeout -k 1 5 find -P "$hypr" \
+        -mindepth 1 -maxdepth 2 \( -path "$hypr/*/*" -name .socket.sock -type s,l \
+        -o ! -path "$hypr/*/*" -type l \) -printf '%P\0' 2>/dev/null)
+    wait "$!"
+    listed=$?
+    if (( ${#socks[@]} > MAX_SOCKETS )); then
+        echo "hypr-DE: $1 has more than $MAX_SOCKETS Hyprland sockets; treating the session as locked"
+        return 0
+    fi
+    if (( listed != 0 )); then
+        echo "hypr-DE: could not list the Hyprland sockets of $1 within 5 s; treating the session as locked"
+        return 0
+    fi
+    for sock in "${socks[@]}"; do
         sig=${sock%/.socket.sock}
-        sig=${sig##*/}
+        [[ "$sig" != "$sock" ]] || return 0
         answer=$(run_as "$1" "$2" "$sig" hyprctl locked 2>/dev/null)
-        case "$answer" in
-            false) ;;
-            true) return 0 ;;
-            *) return 0 ;;
-        esac
+        [[ "$answer" = false ]] || return 0
     done
     return 1
 }
@@ -31,7 +46,7 @@ restarted=0
 for run in /run/user/*; do
     uid=${run#/run/user/}
     case "$uid" in ''|*[!0-9]*) continue ;; esac
-    [ -d "$run/systemd" ] || continue
+    timeout -k 1 2 test -d "$run/systemd" || continue
     user=$(id -nu "$uid" 2>/dev/null) || continue
     [ "$(stat -c %u "$run" 2>/dev/null)" = "$uid" ] || continue
 
