@@ -207,13 +207,12 @@ shell	dist/libexec/lock-cmd.sh	SC2086	2f44055a24d50531	1	printf '%s\n' $names | 
 shell	dist/libexec/lock-cmd.sh	SC2086	3a05f326ddedf8a8	2	set -- ${entry%&}
 shell	dist/libexec/lock-cmd.sh	SC2086	53390eed4829f4ab	1	set -- $entry
 shell	dist/libexec/lock-cmd.sh	SC2181	2ddd01b893a72095	1	[ "$?" -eq 0 ] || exit 0
+shell	dist/libexec/lock-cmd.sh	SC2249	0f77fdbabc19dd50	1	case "$key" in ''|\#*) continue ;; failsafe) case "$value" in terminate|warn|none) FAILSAFE=$value ;; esac ;; fallbacks) FALLBACKS=$value ;; verify_tries) case "$value" in ''|*[!0-9]*) ;; *) VERIFY_TRIES=$value ;; esac ;; idle_warning) case "$value" in [0-9]|[1-5][0-9]|60) IDLE_WARNING=$value ;; *) log "ignoring idle_warning=$value in $LOCK_CONF: not a whole number of seconds from 0 to 60" ;; esac ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	1e51eadc577cce3b	1	case $hypr_pid in ''|*[!0-9]*) return 0 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	3d1c6bf3bcef6916	1	case $(timeout 2 hyprctl locked 2>/dev/null) in true) return 0 ;; false) return 1 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	59cc72b1e869ea00	1	case $(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$1/status" 2>/dev/null) in Z|X) return 0 ;; esac
-shell	dist/libexec/lock-cmd.sh	SC2249	8e6d2afe7000df2f	1	case "$warn" in ''|*[!0-9]*) log "ignoring VIGIL_IDLE_WARNING_SECONDS='$warn': not a whole number of seconds" warn=10 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	af373a1370528612	1	case $(timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | sed -n 1p) in 'int: 0'|'bool: false'|'bool: 0') return 0 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	d36f305d05e1b71a	1	case $at in ''|*[!0-9]*) continue ;; esac
-shell	dist/libexec/lock-cmd.sh	SC2249	e1069c63eda4b05d	1	case "$key" in ''|\#*) continue ;; failsafe) case "$value" in terminate|warn|none) FAILSAFE=$value ;; esac ;; fallbacks) FALLBACKS=$value ;; verify_tries) case "$value" in ''|*[!0-9]*) ;; *) VERIFY_TRIES=$value ;; esac ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	ec1bec66a8ba08e6	1	failsafe) case "$value" in terminate|warn|none) FAILSAFE=$value ;; esac ;;
 shell	dist/libexec/lock-cmd.sh	SC2312	451d86bf8edb565a	2	pids=$(timeout 2 pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)
 shell	dist/libexec/lock-cmd.sh	SC2312	9a08ddf20745f54b	1	loginctl terminate-user "$(id -u)"
