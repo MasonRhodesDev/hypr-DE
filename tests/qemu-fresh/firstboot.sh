@@ -23,7 +23,7 @@ done
     exit 1
 }
 
-user=mason
+user="${GUEST_USER:?}"
 uid=$(id -u "$user")
 loginctl enable-linger "$user" || true
 systemctl start "user@$uid.service" || true
