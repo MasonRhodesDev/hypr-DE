@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -74,8 +75,18 @@ def close_special_except(keep: str | None) -> None:
             hyprctl("dispatch", f'hl.dsp.workspace.toggle_special({lua_str(name.removeprefix("special:"))})')
 
 
+def sync_directory(directory: str) -> None:
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def replace_file(path: str, content: str, mode: int) -> None:
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=f".{os.path.basename(path)}.")
+    directory = os.path.dirname(path)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.")
+    replaced = False
     try:
         with os.fdopen(fd, "w") as f:
             f.write(content)
@@ -83,9 +94,13 @@ def replace_file(path: str, content: str, mode: int) -> None:
             os.fchmod(f.fileno(), mode)
             os.fsync(f.fileno())
         os.replace(tmp, path)
-    except OSError:
-        os.unlink(tmp)
-        raise
+        replaced = True
+    finally:
+        if not replaced:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+    with contextlib.suppress(OSError):
+        sync_directory(directory)
 
 
 def ensure_webhelper_patch() -> None:

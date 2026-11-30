@@ -91,7 +91,7 @@ emit | jq -e . >/dev/null 2>&1 && ok "junk first line -> valid JSON" || bad "jun
 echo
 echo "== the game focus service patches Steam's webhelper wrapper in one rename"
 res=$(cd "$root" && WORK="$work" python3 - <<'PY'
-import importlib.util, os, subprocess, sys, types
+import errno, importlib.util, os, subprocess, sys, types
 work = os.environ["WORK"]
 os.environ["XDG_RUNTIME_DIR"] = work
 os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
@@ -124,6 +124,42 @@ check(os.path.islink(link), "a symlinked wrapper stays a symlink")
 check(os.listdir(steam) == ["steamwebhelper_sniper_wrap.sh"], "no temporary file is left behind")
 m.ensure_webhelper_patch()
 check(os.stat(wrap).st_ino == after.st_ino, "a patched wrapper is left alone")
+
+def failing_fsync(_fd):
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+def failing_unlink(_path):
+    raise OSError(errno.EACCES, "Permission denied")
+
+def temp_files():
+    return [n for n in os.listdir(steam) if n.startswith(".steamwebhelper_sniper_wrap.sh.")]
+
+original = '#!/bin/sh\nexec ./steamwebhelper "$@"\n'
+with open(wrap, "w") as f:
+    f.write(original)
+before = os.stat(wrap).st_ino
+real_fsync, real_unlink = os.fsync, os.unlink
+os.fsync = failing_fsync
+try:
+    m.ensure_webhelper_patch()
+finally:
+    os.fsync = real_fsync
+with open(wrap) as f:
+    check(f.read() == original, "a failed write leaves the wrapper as it was")
+check(os.stat(wrap).st_ino == before, "a failed write does not replace the wrapper")
+check(temp_files() == [], "a failed write leaves no temporary file")
+
+os.fsync, os.unlink = failing_fsync, failing_unlink
+try:
+    m.replace_file(wrap, "x", 0o755)
+    raised = None
+except OSError as e:
+    raised = e.errno
+finally:
+    os.fsync, os.unlink = real_fsync, real_unlink
+check(raised == errno.ENOSPC, "a failed cleanup does not hide the write's error")
+for name in temp_files():
+    os.unlink(os.path.join(steam, name))
 
 def sleeper(*argv):
     return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", *argv])
