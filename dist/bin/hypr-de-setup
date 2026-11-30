@@ -18,7 +18,6 @@ REQUIRED_UNITS=(
     swaybg.service
     waybar-reload.path
     wayland-env-guard.path
-    wayland-env-guard.timer
     hyprland-configreload-listener.service
     hypr-de-prime-theme.service
     udiskie.service
@@ -30,6 +29,7 @@ REQUIRED_UNITS=(
 
 RETIRED_UNITS=(
     waybar-watchdog.timer
+    wayland-env-guard.timer
 )
 
 GAMING_UNITS=(

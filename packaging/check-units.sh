@@ -78,6 +78,18 @@ if [ -f "$TOML" ]; then
     done
 fi
 
+for f in "$UNITDIR"/*.service "$UNITDIR"/*/*.conf; do
+    [[ -f "$f" ]] || continue
+    while IFS='=' read -r key value; do
+        [[ "$key" == OnFailure || "$key" == OnSuccess ]] || continue
+        read -ra targets <<< "$value"
+        for target in "${targets[@]}"; do
+            in_list "$target" "${shipped[@]}" \
+                || bad "${f#"$UNITDIR"/}: $key=$target names a unit this package does not ship, so the handler never runs."
+        done
+    done < "$f"
+done
+
 for f in "$UNITDIR"/*.service "$UNITDIR"/*.conf "$UNITDIR"/*/*.conf; do
     [ -f "$f" ] || continue
     while IFS= read -r line; do

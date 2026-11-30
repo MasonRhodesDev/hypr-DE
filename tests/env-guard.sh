@@ -31,7 +31,7 @@ cat >"$work/bin/systemctl" <<'EOF'
 echo "systemctl $*" >>"$CASE/calls"
 case "$*" in
     "--user show-environment") cat "$CASE/env" ;;
-    "--user is-failed --quiet "*) exit 1 ;;
+    "--user is-failed --quiet "*) for unit; do :; done; [ -e "$CASE/failed/$unit" ]; exit ;;
 esac
 EOF
 cat >"$work/bin/dbus-update-activation-environment" <<'EOF'
@@ -115,5 +115,38 @@ echo "== a live WAYLAND_DISPLAY is left alone"
 run live WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=sig XDG_CURRENT_DESKTOP=Hyprland
 check "$(cat "$work/live/rc"):$(writes live | wc -l)" "0:0" "the guard exits 0 and writes nothing" \
     "the guard changed a healthy session"
+
+echo
+echo "== a failed portal is reset and started again"
+mkdir -p "$work/portal/failed"
+: >"$work/portal/failed/xdg-desktop-portal.service"
+run portal WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=sig XDG_CURRENT_DESKTOP=Hyprland
+got=$(writes portal | paste -sd'|' -)
+check "$got" \
+    "systemctl --user reset-failed xdg-desktop-portal.service|systemctl --user start xdg-desktop-portal.service" \
+    "xdg-desktop-portal is reset-failed, then started" "the guard left a failed xdg-desktop-portal down"
+
+mkdir -p "$work/xdph/failed"
+: >"$work/xdph/failed/xdg-desktop-portal-hyprland.service"
+run xdph WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=sig XDG_CURRENT_DESKTOP=Hyprland
+got=$(writes xdph | paste -sd'|' -)
+check "$got" \
+    "systemctl --user reset-failed xdg-desktop-portal-hyprland.service|systemctl --user start xdg-desktop-portal-hyprland.service|systemctl --user try-restart xdg-desktop-portal.service" \
+    "xdph is reset-failed, started, and the portal frontend picks it up" "the guard left a failed xdph down"
+
+echo
+echo "== a portal failure, not a timer, runs the guard"
+for unit in xdg-desktop-portal-hyprland.service xdg-desktop-portal.service; do
+    if grep -qx 'OnFailure=wayland-env-guard.service' "$root/dist/systemd/user/$unit.d"/*.conf 2>/dev/null; then
+        ok "$unit runs the guard when it fails"
+    else
+        bad "$unit has no OnFailure=wayland-env-guard.service drop-in"
+    fi
+done
+if [[ -e "$root/dist/systemd/user/wayland-env-guard.timer" ]]; then
+    bad "wayland-env-guard.timer still ships; the repair hangs off OnFailure="
+else
+    ok "no timer polls the portal stack"
+fi
 
 exit "$fail"
