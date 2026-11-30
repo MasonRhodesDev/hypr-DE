@@ -8,7 +8,7 @@ fail=0
 ok()  { printf 'ok   %s\n' "$*"; }
 bad() { printf 'FAIL %s\n' "$*"; fail=1; }
 
-for tool in cmake pkg-config nm; do
+for tool in cmake pkg-config nm readelf; do
     command -v "$tool" >/dev/null || { echo "skip  no $tool in this environment, so the plugin was not built"; exit 0; }
 done
 if ! pkg-config --exists hyprland; then
@@ -66,12 +66,13 @@ else
     bad "the loader links: $(tr '\n' ' ' <<<"$needed")"
 fi
 unique=$(readelf -sW "$loader" | awk '$5 == "UNIQUE" { print $8 }' | sort -u)
-if [ -z "$unique" ]; then
+if [[ -z "$unique" ]]; then
     ok "the loader binds no GNU unique symbol, so glibc can unload it and close the module"
 else
-    bad "the loader binds GNU unique symbols, so glibc never unloads it: $(tr '\n' ' ' <<<"$unique")"
+    bad "the loader binds GNU unique symbols, so glibc never unloads it: ${unique//$'\n'/ }"
 fi
-if readelf -dW "$loader" | grep -q '(FLAGS_1).*\bNODELETE\b'; then
+dynamic=$(readelf -dW "$loader")
+if grep -q '(FLAGS_1).*\bNODELETE\b' <<<"$dynamic"; then
     bad "the loader is marked NODELETE, so glibc never unloads it"
 else
     ok "the loader is not marked NODELETE"
