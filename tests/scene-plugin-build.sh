@@ -65,6 +65,17 @@ if [ -z "$needed" ]; then
 else
     bad "the loader links: $(tr '\n' ' ' <<<"$needed")"
 fi
+unique=$(readelf -sW "$loader" | awk '$5 == "UNIQUE" { print $8 }' | sort -u)
+if [ -z "$unique" ]; then
+    ok "the loader binds no GNU unique symbol, so glibc can unload it and close the module"
+else
+    bad "the loader binds GNU unique symbols, so glibc never unloads it: $(tr '\n' ' ' <<<"$unique")"
+fi
+if readelf -dW "$loader" | grep -q '(FLAGS_1).*\bNODELETE\b'; then
+    bad "the loader is marked NODELETE, so glibc never unloads it"
+else
+    ok "the loader is not marked NODELETE"
+fi
 
 installs=$(unset SCENE_PLUGIN; . "$root/packaging/paths.conf"; printf '%s' "$SCENE_PLUGIN")
 private=$(dirname -- "$installs")/hypr-de-scene-impl.so
