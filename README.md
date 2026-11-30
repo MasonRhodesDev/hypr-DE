@@ -303,10 +303,9 @@ first frame, so a login shows no black or empty frame and nothing of the
 desktop while it assembles. `hypr-de` does not depend on it. Load it with
 the `hl.plugin.load` line in `local.lua.example`.
 
-This readiness rule and desktop-boot's removal of its own login splash
-([desktop-boot#32](https://github.com/MasonRhodesDev/desktop-boot/pull/32))
-go together. This change merges first, then that one, and the two packages
-must be installed in the same upgrade.
+desktop-boot draws no login splash of its own and leaves covering the
+desktop while it assembles to this plugin's readiness rule, so upgrade the
+two packages together.
 
 The session says what to wait for, and the plugin decides when it has
 arrived. Each component that draws at rest declares the layer it maps from
@@ -350,7 +349,10 @@ Hyprland's keybinds and its VT switch still run first, so Super+L locks the
 session and Ctrl+Alt+F2 reaches a text console; a key no bind takes is kept
 from every client. Clicks, scrolls, touches and gestures are dropped before
 Hyprland's binds see them, so a mouse bind such as Super+scroll waits for the
-fade. While no output is covered, nothing is held.
+fade. That includes a lock command bound to a mouse button or a gesture. It
+does nothing until the scene lets go, at most 5 s after the scene first
+covers an output, so press it again then or lock with a key such as Super+L,
+which works at once. While no output is covered, nothing is held.
 
 It never holds for long. It lets go 1.5 s after the last `scene expect` or
 `scene ready` when the session never says it is ready, after 5 s whatever
