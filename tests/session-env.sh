@@ -34,4 +34,24 @@ together=$(grep -w WAYLAND_DISPLAY <<<"${exports}" | grep -w HYPRLAND_INSTANCE_S
 check "$(( together > 0 ))" 1 "one export carries every session variable uwsm hands on" \
     "main.lua exports the session's variables in separate calls, so with no settle one can land after uwsm stops waiting"
 
+echo
+echo "== the compositor never sees a parent Wayland display"
+wm="$root/dist/systemd/user/wayland-wm@.service.d"
+unset_in_service=$(awk '
+    /^\[/ { section = $0; next }
+    section == "[Service]" && /^UnsetEnvironment=/ {
+        sub(/^UnsetEnvironment=/, "")
+        for (i = 1; i <= NF; i++) if ($i == "WAYLAND_DISPLAY") found = 1
+    }
+    END { print found + 0 }
+' "$wm"/*.conf)
+check "${unset_in_service}" 1 "wayland-wm@ unsets WAYLAND_DISPLAY before Hyprland starts" \
+    "no wayland-wm@ drop-in has UnsetEnvironment=WAYLAND_DISPLAY in [Service], so aquamarine can nest inside a parent compositor"
+reset=$(awk '/^(Environment|EnvironmentFile|PassEnvironment)=.*WAYLAND_DISPLAY/ { n++ } END { print n + 0 }' "$wm"/*.conf)
+check "${reset}" 0 "no wayland-wm@ drop-in sets WAYLAND_DISPLAY back" \
+    "a wayland-wm@ drop-in hands WAYLAND_DISPLAY to the compositor"
+preload=$(awk '/^[[:space:]]*(export[[:space:]]+)?WAYLAND_DISPLAY=/ { n++ } END { print n + 0 }' "$root"/dist/uwsm/env*)
+check "${preload}" 0 "uwsm's env preload does not export WAYLAND_DISPLAY" \
+    "a uwsm env file exports WAYLAND_DISPLAY into the compositor's environment"
+
 exit "$fail"
