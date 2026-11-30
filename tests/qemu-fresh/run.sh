@@ -43,6 +43,10 @@ SSH_PUB="${HYPR_DE_SSH_PUB:-$HOME/.ssh/id_ed25519.pub}"
 SSH_KEY="${HYPR_DE_SSH_KEY:-$HOME/.ssh/id_ed25519}"
 PASSWORD="${HYPR_DE_PASSWORD:-hyprde}"
 GUEST_USER="${HYPR_DE_GUEST_USER:-hyprde}"
+if [[ ! "$GUEST_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    echo "HYPR_DE_GUEST_USER must be a plain username (a lowercase letter or _, then up to 31 of a-z 0-9 _ -), not: $GUEST_USER" >&2
+    exit 2
+fi
 if [ "${HYPR_DE_HEADLESS:-0}" = 1 ]; then
     DISPLAY_MODE=none
 else
