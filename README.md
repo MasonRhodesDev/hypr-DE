@@ -348,11 +348,12 @@ their open animation, and nothing typed lands in a window nobody can see.
 Hyprland's keybinds and its VT switch still run first, so Super+L locks the
 session and Ctrl+Alt+F2 reaches a text console; a key no bind takes is kept
 from every client. Clicks, scrolls, touches and gestures are dropped before
-Hyprland's binds see them, so a mouse bind such as Super+scroll waits for the
-fade. That includes a lock command bound to a mouse button or a gesture. It
-does nothing until the scene lets go, at most 5 s after the scene first
-covers an output, so press it again then or lock with a key such as Super+L,
-which works at once. While no output is covered, nothing is held.
+Hyprland's binds see them, so a mouse bind such as Super+scroll does nothing
+until the fade starts, when input comes back. That includes a lock command
+bound to a mouse button or a gesture. The scene lets go at the latest 5 s
+after it first covers an output by default, and up to 10 s when
+`HYPR_DE_SCENE_TIMEOUT` raises it, so press the lock again then or lock with
+a key such as Super+L, which works at once. While no output is covered, nothing is held.
 
 It never holds for long. It lets go 1.5 s after the last `scene expect` or
 `scene ready` when the session never says it is ready, after 5 s whatever
