@@ -177,6 +177,17 @@ int main() {
         check(!presses.end(FINGER), "so the release of the press that passed is not taken");
     }
     {
+        CPresses     presses;
+        const SPress RANGE{eChannel::TABLET_PROXIMITY, 7, 0};
+        presses.begin(RANGE, true);
+        check(presses.begin({eChannel::TABLET_TIP, 7, 0}, false) && presses.begin({eChannel::TABLET_BUTTON, 7, 331}, false),
+              "a pen whose coming into range was taken has its tip and buttons taken too, so it never draws without the motion");
+        check(!presses.begin({eChannel::TABLET_TIP, 8, 0}, false), "another pen's tip is not");
+        check(presses.end({eChannel::TABLET_TIP, 7, 0}) && presses.end({eChannel::TABLET_BUTTON, 7, 331}) && presses.end(RANGE),
+              "each of the pen's releases is taken with its press");
+        check(presses.empty() && !presses.begin({eChannel::TABLET_TIP, 7, 0}, false), "once it leaves range, its next tip passes");
+    }
+    {
         CPresses presses;
         presses.begin({eChannel::TOUCH, 0, 0}, true);
         presses.begin({eChannel::TABLET_TIP, 7, 0}, true);

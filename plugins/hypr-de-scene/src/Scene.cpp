@@ -204,10 +204,10 @@ void CScene::holdPaired(TSignal& signal, const char* kind, TPress press) {
                 taken = m_presses.end(PRESS);
                 if (taken && m_state == eState::COVERING)
                     drop(kind);
-                if (m_state == eState::RELEASED && m_presses.empty() && m_settings.dumpDir.empty())
-                    wake(Span{1});
                 break;
         }
+        if (m_state == eState::RELEASED && m_presses.empty() && m_settings.dumpDir.empty())
+            wake(Span{1});
         if (taken)
             info.cancelled = true;
     }));
