@@ -480,6 +480,7 @@ watch_lockers() {
 # on a compositor that is locked, or gives no answer, is the lock; anything else gets the failsafe.
 relaunched_instance() {
     relaunched=
+    own_uid=$(id -u)
     for instance_lock in "$runtime_dir"/hypr/*/hyprland.lock; do
         [ -f "$instance_lock" ] || continue
         candidate=${instance_lock%/hyprland.lock}
@@ -491,6 +492,8 @@ relaunched_instance() {
         if [ ! -d "/proc/$candidate_pid" ] || [ "$candidate_display" != "${WAYLAND_DISPLAY:-}" ]; then
             continue
         fi
+        candidate_uid=$(stat -c '%u' "/proc/$candidate_pid" 2>/dev/null) || continue
+        [ "$candidate_uid" = "$own_uid" ] || continue
         candidate_comm=$(cat "/proc/$candidate_pid/comm" 2>/dev/null) || continue
         [ "$candidate_comm" = Hyprland ] || continue
         [ -S "$runtime_dir/hypr/$candidate/.socket.sock" ] || continue
