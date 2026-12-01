@@ -74,9 +74,17 @@ namespace Scene {
         void                     onMonitorRemoved(PHLMONITOR monitor);
         void                     onTimer();
 
+        enum class ePhase : uint8_t {
+            BEGIN,
+            MOVE,
+            END,
+        };
+
         class CKeyHold;
         template <typename TSignal>
         void                     holdInput(TSignal& signal, const char* kind);
+        template <typename TSignal, typename TPress>
+        void                     holdPaired(TSignal& signal, const char* kind, TPress press);
         bool                     swallow(const char* kind);
         void                     drop(const char* kind);
         void                     holdKeys();
@@ -112,6 +120,7 @@ namespace Scene {
         int                      m_dropped       = 0;
         bool                     m_fallbackNoted = false;
         SP<CKeyHold>             m_keyHold;
+        CPresses                 m_presses;
 
         std::vector<UP<SOutput>> m_outputs;
         std::map<int, SLogo>     m_logos;

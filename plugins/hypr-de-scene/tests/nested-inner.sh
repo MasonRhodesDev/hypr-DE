@@ -81,7 +81,7 @@ case $case in
     readback) export HYPR_DE_SCENE_TIMEOUT=$SCENE_TIMEOUT HYPR_DE_SCENE_QUIET=$SCENE_TIMEOUT ;;
     N5) export HYPR_DE_SCENE_SPREAD=3 ;;
     N9) unset MANAGERPID ;;
-    N10 | N14) export HYPR_DE_SCENE_TIMEOUT=9 HYPR_DE_SCENE_QUIET=9 ;;
+    N10 | N14 | N15) export HYPR_DE_SCENE_TIMEOUT=9 HYPR_DE_SCENE_QUIET=9 ;;
     *) ;;
 esac
 
@@ -200,6 +200,18 @@ case $case in
         WAYLAND_DISPLAY=$display wtype hello
         sleep 0.3; state typed
         WAYLAND_DISPLAY=$display wtype -M logo -k l -m logo
+        ;;
+    N15)
+        client foot -e sh -c "cat >'$out/typed'"
+        sleep 1.5
+        WAYLAND_DISPLAY=$display wtype -P a -s 1500 -p a &
+        held=$!
+        sleep 0.7; state pressed
+        scene release test
+        wait "$held"
+        sleep 0.3; state lifted
+        WAYLAND_DISPLAY=$display wtype -s 300 world -k Return
+        sleep 0.5
         ;;
     *) echo "nested-readback: no case $case" >&2 ;;
 esac

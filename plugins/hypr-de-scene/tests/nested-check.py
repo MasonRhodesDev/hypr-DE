@@ -250,6 +250,19 @@ def main():
         check(typed is not None and typed["state"] == "covering" and typed["dropped"] >= 5, f"N14: the keys typed under the scene were dropped ({typed['dropped'] if typed else 'no record'})")
         check(reason == "lock" and after_first < 4900, f"N14: Super+L during the hold locked the session, and the lock released the scene ({reason}, {after_first} ms)")
         check(text == "", f"N14: the window under the scene received nothing ({text!r})")
+    elif case == "N15":
+        pressed, lifted = record(out, "pressed"), record(out, "lifted")
+        try:
+            with open(os.path.join(out, "typed")) as f:
+                text = f.read()
+        except OSError:
+            text = None
+        check(pressed is not None and pressed["state"] == "covering" and pressed["dropped"] >= 1,
+              f"N15: the key pressed under the scene was dropped ({pressed['dropped'] if pressed else 'no record'})")
+        check(reason == "manual" and lifted is not None and lifted["state"] == "released",
+              f"N15: the scene was released while the key was still down ({reason}, {lifted['state'] if lifted else 'no record'})")
+        check(dropped == (pressed["dropped"] if pressed else -1), f"N15: the key's release after the fade is not counted as held ({dropped})")
+        check(text == "world\n", f"N15: the window never saw the held key, and keys typed after it work ({text!r})")
     elif case == "readback":
         pass
     else:
