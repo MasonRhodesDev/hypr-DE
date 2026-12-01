@@ -492,7 +492,7 @@ relaunched_instance() {
         if [ ! -d "/proc/$candidate_pid" ] || [ "$candidate_display" != "${WAYLAND_DISPLAY:-}" ]; then
             continue
         fi
-        candidate_uid=$(stat -c '%u' "/proc/$candidate_pid" 2>/dev/null) || continue
+        candidate_uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "/proc/$candidate_pid/status" 2>/dev/null) || continue
         [ "$candidate_uid" = "$own_uid" ] || continue
         candidate_comm=$(cat "/proc/$candidate_pid/comm" 2>/dev/null) || continue
         [ "$candidate_comm" = Hyprland ] || continue
