@@ -1048,6 +1048,23 @@ LOCK_POLICY_HYPRCTL_SLOW=$slow run_lock --failsafe
 assert_status 1
 assert_log 'notify-send:-u critical -a hypr-de Screen lock failed No screen locker could start and the compositor does not answer. The session may be unlocked, or locked with nothing to unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
 rm -f "$slow"
+: > "$slow"
+: > "$pgrep_fail"
+start_holder "$display"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$slow run_lock --failsafe
+assert_status 1
+assert_log 'notify-send:-u critical -a hypr-de Screen lock failed No screen locker could start and the compositor does not answer. The session may be unlocked, or locked with nothing to unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
+grep -q 'neither hyprctl nor pgrep can tell whether the session is locked' "$work/stderr" || {
+    echo "the failsafe ran without saying that neither hyprctl nor pgrep could tell" >&2; cat "$work/stderr" >&2; exit 1; }
+rm -f "$slow"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
+assert_status 0
+assert_log ''
+rm -f "$pgrep_fail"
+stop_holders
 mk_lock
 : > "$LOCK_POLICY_LOG"
 run_lock --failsafe
@@ -1127,7 +1144,7 @@ stop_fake_hyprlands
 stop_holders
 rm -f "$gone"
 rm -f "$marker"
-echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland instance unless the one Hyprland relaunched on this display, socket and all, answers locked, says when it cannot tell whether the session is locked, and otherwise runs the configured failsafe, starting no locker"
+echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland instance unless the one Hyprland relaunched on this display, socket and all, answers locked, says when it cannot tell whether the session is locked, does not take a pgrep that cannot tell for a live locker when hyprctl gives no answer, and otherwise runs the configured failsafe, starting no locker"
 
 mk_libexec session-locked.sh
 mk_libexec dpms-off-if-locked.sh
