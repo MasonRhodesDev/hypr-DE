@@ -350,8 +350,11 @@ session and Ctrl+Alt+F2 reaches a text console; a key no bind takes is kept
 from every client. A click, scroll, touch, gesture or pen stroke that starts
 while the scene covers is dropped before Hyprland's binds see it, and so is
 its release, touch up or gesture end, even when that comes up to 10 s
-after the fade ends. One that started before the scene covered ends as
-usual, so no button or finger is left down. A mouse bind such as Super+scroll does
+after the fade ends. A pen that came into range while the scene covered
+also has its later tip and buttons taken, until it leaves range or for up
+to 10 s after the fade ends, so a client never sees it draw without having
+seen it arrive. An input that started before the scene covered ends as usual,
+so no button or finger is left down. A mouse bind such as Super+scroll does
 nothing until the fade starts, when input comes back. That includes a lock
 command bound to a mouse button or a gesture. The scene lets go at the
 latest 5 s after it first covers an output by default, and up to 10 s when
