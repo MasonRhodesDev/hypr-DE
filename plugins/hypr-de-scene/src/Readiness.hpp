@@ -116,6 +116,7 @@ namespace Scene {
         bool begin(const SPress& press, bool taken);
         bool end(const SPress& press);
         bool held(const SPress& press) const;
+        bool empty() const;
 
       private:
         std::set<SPress> m_taken;

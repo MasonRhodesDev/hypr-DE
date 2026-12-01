@@ -261,7 +261,8 @@ def main():
               f"N15: the key pressed under the scene was dropped ({pressed['dropped'] if pressed else 'no record'})")
         check(reason == "manual" and lifted is not None and lifted["state"] == "released",
               f"N15: the scene was released while the key was still down ({reason}, {lifted['state'] if lifted else 'no record'})")
-        check(dropped == (pressed["dropped"] if pressed else -1), f"N15: the key's release after the fade is not counted as held ({dropped})")
+        check(pressed is not None and lifted is not None and lifted["dropped"] == pressed["dropped"],
+              f"N15: the key's release after the fade is not counted as held ({lifted['dropped'] - pressed['dropped'] if pressed and lifted else '?'})")
         check(text == "world\n", f"N15: the window never saw the held key, and keys typed after it work ({text!r})")
     elif case == "readback":
         pass
