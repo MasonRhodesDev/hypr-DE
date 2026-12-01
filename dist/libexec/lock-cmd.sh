@@ -139,6 +139,13 @@ live_lockers() {
     return 0
 }
 
+relist_lockers() {
+    log "hyprctl gives no answer and pgrep could not list screen lockers; asking pgrep again with more time"
+    PGREP_TIMEOUT=5
+    live_lockers
+    PGREP_TIMEOUT=2
+}
+
 locker_alive() {
     live_lockers
     [ -n "$lockers" ]
@@ -236,6 +243,23 @@ lock() {
     return "$status"
 }
 
+bounded() {
+    bounded_name=$1
+    shift
+    "$@" 8>&- 9>&- &
+    bounded_pid=$!
+    polls=$((LOCK_TIMEOUT * 5))
+    while kill -0 "$bounded_pid" 2>/dev/null && ! zombie "$bounded_pid" && [ "$polls" -gt 0 ]; do
+        sleep 0.2
+        polls=$((polls - 1))
+    done
+    if kill -0 "$bounded_pid" 2>/dev/null && ! zombie "$bounded_pid"; then
+        log "$bounded_name did not return within ${LOCK_TIMEOUT}s; leaving it running"
+        return 124
+    fi
+    wait "$bounded_pid"
+}
+
 fallback_lock() {
     saved_ifs=$IFS
     IFS='|'
@@ -265,7 +289,16 @@ fallback_lock() {
                 # shellcheck disable=SC2086  # deliberate: entry is a command line
                 set -- $entry
                 [ "$#" -gt 0 ] && command -v "$1" >/dev/null 2>&1 || continue
-                if { journal_ok && systemd-cat -t "$1" "$@" 8>&- 9>&-; } || "$@" 8>&- 9>&-; then
+                fallback_status=1
+                if journal_ok; then
+                    bounded "$1" systemd-cat -t "$1" "$@"
+                    fallback_status=$?
+                fi
+                if [ "$fallback_status" -ne 0 ] && [ "$fallback_status" -ne 124 ]; then
+                    bounded "$1" "$@"
+                    fallback_status=$?
+                fi
+                if [ "$fallback_status" -eq 0 ]; then
                     log "locked with $1 (fallback)"
                     return 0
                 fi
@@ -375,11 +408,11 @@ claim_respawn() {
 # hand that to whoever is at the keyboard.
 # Returns 0 when a locker holds the lock, 1 after the failsafe, 2 when the compositor is not locked.
 recover_crashed_lock() {
-    if lock_held; then
+    compositor=${1:-}
+    if [ "$compositor" != 2 ] && lock_held; then
         log "another lock attempt restored the lock meanwhile"
         return 0
     fi
-    compositor=${1:-}
     if [ -z "$compositor" ]; then
         compositor_locked
         compositor=$?
@@ -391,7 +424,7 @@ recover_crashed_lock() {
             ;;
         1) return 2 ;;
         *)
-            log "no locker is alive and the compositor gives no answer; recovering as if the lock screen crashed"
+            log "no live locker was found and the compositor gives no answer; recovering as if the lock screen crashed"
             crashed_at_entry=2
             ;;
     esac
@@ -515,6 +548,7 @@ deadline_failsafe() {
         [ "$compositor" -eq 0 ] && locker_alive && return 0
     elif [ "$compositor" -ne 1 ]; then
         live_lockers
+        [ "$compositor" -ne 2 ] || [ "$lockers" != '?' ] || relist_lockers
         if [ "$compositor" -eq 2 ] && [ "$lockers" = '?' ]; then
             log "neither hyprctl nor pgrep can tell whether the session is locked, so no locker counts as the lock"
         elif [ -n "$lockers" ]; then
@@ -579,12 +613,7 @@ compositor=$?
 status=2
 if [ "$compositor" -ne 1 ]; then
     live_lockers
-    if [ "$compositor" -eq 2 ] && [ "$lockers" = '?' ]; then
-        log "hyprctl gives no answer and pgrep could not list screen lockers; asking pgrep again with more time"
-        PGREP_TIMEOUT=5
-        live_lockers
-        PGREP_TIMEOUT=2
-    fi
+    [ "$compositor" -ne 2 ] || [ "$lockers" != '?' ] || relist_lockers
     if [ "$compositor" -eq 2 ] && [ "$lockers" = '?' ]; then
         log "neither hyprctl nor pgrep can tell whether the session is locked; recovering as if the lock screen crashed"
     elif [ -n "$lockers" ]; then
