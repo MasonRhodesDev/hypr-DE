@@ -1059,27 +1059,72 @@ rm -f "$marker"
 HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone run_lock --failsafe
 assert_status 1
 assert_log 'loginctl:terminate-session 7'
-sleep 300 &
-relaunched_pid=$!
-mkdir -p "$work/hypr/relaunched-instance"
-printf '%s\n%s\n' "$relaunched_pid" "$display" > "$work/hypr/relaunched-instance/hyprland.lock"
-: > "$LOCK_POLICY_LOG"
-HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
-    LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
-assert_status 0
-assert_log ''
-: > "$LOCK_POLICY_LOG"
-rm -f "$marker"
-HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
-    LOCK_POLICY_COMPOSITOR_LOCKED=false run_lock --failsafe
+fake_hyprland() {
+    mkdir -p "$work/hypr/$1"
+    python3 -I -c '
+import ctypes, socket, sys, time
+ctypes.CDLL(None).prctl(15, sys.argv[2].encode(), 0, 0, 0)
+if sys.argv[3] == "socket":
+    socket.socket(socket.AF_UNIX).bind(sys.argv[1] + "/.socket.sock")
+time.sleep(300)
+' "$work/hypr/$1" "$2" "$3" &
+    fake_pid=$!
+    echo "$fake_pid" >> "$work/fake-hyprlands"
+    printf '%s\n%s\n' "$fake_pid" "$display" > "$work/hypr/$1/hyprland.lock"
+    i=0
+    until grep -qx "$2" "/proc/$fake_pid/comm" 2>/dev/null || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    if [ "$3" = socket ]; then
+        i=0
+        until [ -S "$work/hypr/$1/.socket.sock" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    fi
+}
+stop_fake_hyprlands() {
+    while read -r pid; do kill "$pid" 2>/dev/null || true; done < "$work/fake-hyprlands"
+    : > "$work/fake-hyprlands"
+    rm -rf "$work/hypr/relaunched-instance" "$work/hypr/second-instance"
+}
+relaunched_failsafe() {
+    : > "$LOCK_POLICY_LOG"
+    rm -f "$marker"
+    HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
+        run_lock --failsafe
+}
+: > "$work/fake-hyprlands"
+
+fake_hyprland relaunched-instance swaylock socket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
 assert_status 1
 assert_log 'loginctl:terminate-session 7'
-kill "$relaunched_pid"
-rm -rf "$work/hypr/relaunched-instance"
+stop_fake_hyprlands
+echo "a hyprland.lock that names a live process other than Hyprland does not stand in for a relaunched Hyprland"
+
+fake_hyprland relaunched-instance Hyprland nosocket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+stop_fake_hyprlands
+
+fake_hyprland relaunched-instance Hyprland socket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 0
+assert_log ''
+LOCK_POLICY_COMPOSITOR_LOCKED=false relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+: > "$slow"
+LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+rm -f "$slow"
+fake_hyprland second-instance Hyprland socket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+stop_fake_hyprlands
 stop_holders
 rm -f "$gone"
 rm -f "$marker"
-echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland instance unless Hyprland, relaunched on this display, says the session is locked, says when it cannot tell whether the session is locked, and otherwise runs the configured failsafe, starting no locker"
+echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland instance unless the one Hyprland relaunched on this display, socket and all, answers locked, says when it cannot tell whether the session is locked, and otherwise runs the configured failsafe, starting no locker"
 
 mk_libexec session-locked.sh
 mk_libexec dpms-off-if-locked.sh

@@ -491,6 +491,9 @@ relaunched_instance() {
         if [ ! -d "/proc/$candidate_pid" ] || [ "$candidate_display" != "${WAYLAND_DISPLAY:-}" ]; then
             continue
         fi
+        candidate_comm=$(cat "/proc/$candidate_pid/comm" 2>/dev/null) || continue
+        [ "$candidate_comm" = Hyprland ] || continue
+        [ -S "$runtime_dir/hypr/$candidate/.socket.sock" ] || continue
         [ -z "$relaunched" ] || return 1
         relaunched=$candidate
     done
@@ -505,8 +508,10 @@ deadline_failsafe() {
         HYPRLAND_INSTANCE_SIGNATURE=$relaunched
         compositor_locked
         compositor=$?
+        [ "$compositor" -eq 0 ] && locker_alive && return 0
+    elif [ "$compositor" -ne 1 ]; then
+        locker_alive && return 0
     fi
-    [ "$compositor" -ne 1 ] && locker_alive && return 0
     [ "$compositor" -eq 0 ] && crashed_at_entry=1
     [ "$compositor" -eq 2 ] && crashed_at_entry=2
     log "a lock request did not finish within the lock listener's deadline and no locker holds the lock"
