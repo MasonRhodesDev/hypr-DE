@@ -18,6 +18,7 @@ WATCH=1
 WATCH_INTERVAL=1
 COMPOSITOR_TRIES=3
 PGREP_TIMEOUT=2
+PGREP_RETRY_TIMEOUT=5
 
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 fail_marker="$runtime_dir/hypr-de-lock-failed"
@@ -25,6 +26,7 @@ fallback_lock_file="$runtime_dir/hypr-de-lock.lock"
 respawn_log="$runtime_dir/hypr-de-lock-respawns"
 watch_lock_file="$runtime_dir/hypr-de-lock-watch-$(printf '%s' "${WAYLAND_DISPLAY:-}" | tr -c 'A-Za-z0-9._-' '_').lock"
 crashed_at_entry=0
+pgrep_timeout=$PGREP_TIMEOUT
 
 journal_ok() { [ -S "$JOURNAL_SOCKET" ] && command -v systemd-cat >/dev/null 2>&1; }
 
@@ -111,7 +113,7 @@ zombie() {
 pgrep_failing=0
 live_lockers() {
     lockers=
-    pids=$(timeout "$PGREP_TIMEOUT" pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)
+    pids=$(timeout "$pgrep_timeout" pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)
     case $? in
         0|1)
             [ "$pgrep_failing" = 0 ] || log "can list screen lockers again"
@@ -141,9 +143,9 @@ live_lockers() {
 
 relist_lockers() {
     log "hyprctl gives no answer and pgrep could not list screen lockers; asking pgrep again with more time"
-    PGREP_TIMEOUT=5
+    pgrep_timeout=$PGREP_RETRY_TIMEOUT
     live_lockers
-    PGREP_TIMEOUT=2
+    pgrep_timeout=$PGREP_TIMEOUT
 }
 
 locker_alive() {

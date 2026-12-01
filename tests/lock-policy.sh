@@ -63,7 +63,8 @@ mk_lock() {
         -e "s|^LOCK_TIMEOUT=.*|LOCK_TIMEOUT=${6:-$slow_bound}|" \
         -e "s|^FALLBACK_WAIT=.*|FALLBACK_WAIT=$slow_bound|" \
         -e "s|^RESPAWN_WINDOW=.*|RESPAWN_WINDOW=$slow_bound|" \
-        -e "s|timeout 2 pgrep|timeout $slow_bound pgrep|" \
+        -e "s|^PGREP_TIMEOUT=.*|PGREP_TIMEOUT=$slow_bound|" \
+        -e "s|^PGREP_RETRY_TIMEOUT=.*|PGREP_RETRY_TIMEOUT=$slow_bound|" \
         -e "s|timeout 2 hyprctl|timeout ${5:-$slow_bound} hyprctl|g" \
         -e "s|timeout 2 logind-idle-control|timeout ${5:-$slow_bound} logind-idle-control|" \
         -e "s|timeout 5 |timeout $slow_bound |g" \
@@ -72,7 +73,8 @@ mk_lock() {
         "$src" > "$work/lock-cmd.sh"
     grep -q "^PATH=.*$fixtures" "$work/lock-cmd.sh" || {
         echo "the PATH pin rewrite did not take; the cases below would run real commands" >&2; exit 1; }
-    if ! grep -q "timeout $slow_bound pgrep" "$work/lock-cmd.sh" \
+    if ! grep -q "^PGREP_TIMEOUT=$slow_bound$" "$work/lock-cmd.sh" \
+        || ! grep -q "^PGREP_RETRY_TIMEOUT=$slow_bound$" "$work/lock-cmd.sh" \
         || ! grep -q "timeout ${5:-$slow_bound} hyprctl locked" "$work/lock-cmd.sh"; then
         echo "the probe bound rewrite did not take; a loaded host would time out healthy probes" >&2; exit 1
     fi
@@ -600,6 +602,7 @@ assert_log ''
 rm -f "$pgrep_fail"
 echo "a pgrep that fails counts as a live locker: nothing is respawned"
 
+mk_lock '' '' '' 0 2
 pgrep_slow="$work/hyprctl-slow-for-pgrep"
 : > "$pgrep_slow"
 : > "$pgrep_fail"
@@ -649,9 +652,10 @@ LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock -
 assert_status 0
 assert_log ''
 rm -f "$pgrep_fail"
+mk_lock
 echo "the deadline failsafe runs when neither hyprctl nor pgrep can tell, and leaves a lock hyprctl confirms alone"
 
-mk_lock swaylock
+mk_lock swaylock '' '' 0 '' 3
 rm -f "$marker" "$respawns"
 : > "$LOCK_POLICY_LOG"
 : > "$work/stderr"
