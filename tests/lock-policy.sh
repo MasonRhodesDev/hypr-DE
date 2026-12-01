@@ -790,7 +790,7 @@ fi
 rm -rf "$work/glob"
 echo "a watcher whose pgrep cannot tell never globs its marker against the working directory"
 
-mk_lock '' warn
+mk_lock '' warn '' 0 2
 stalls="$work/hyprctl-stalls"
 printf 'stall\nstall\nstall\n' > "$stalls"
 rm -f "$marker" "$respawns"
@@ -1041,6 +1041,7 @@ stop_holders
 LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
 assert_status 1
 assert_log 'notify-send:-u critical -a hypr-de Lock screen crashed The session is still locked but nothing can unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
+mk_lock '' warn '' 0 2
 : > "$slow"
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_HYPRCTL_SLOW=$slow run_lock --failsafe
@@ -1111,11 +1112,13 @@ assert_log ''
 LOCK_POLICY_COMPOSITOR_LOCKED=false relaunched_failsafe
 assert_status 1
 assert_log 'loginctl:terminate-session 7'
+mk_lock '' '' '' 0 2
 : > "$slow"
 LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
 assert_status 1
 assert_log 'loginctl:terminate-session 7'
 rm -f "$slow"
+mk_lock
 fake_hyprland second-instance Hyprland socket
 LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
 assert_status 1
