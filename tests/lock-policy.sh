@@ -600,6 +600,32 @@ assert_log ''
 rm -f "$pgrep_fail"
 echo "a pgrep that fails counts as a live locker: nothing is respawned"
 
+pgrep_slow="$work/hyprctl-slow-for-pgrep"
+: > "$pgrep_slow"
+: > "$pgrep_fail"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$pgrep_slow run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn --grace 0
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+grep -q 'asking pgrep again with more time' "$work/stderr" || {
+    echo "pgrep was not asked again before failing closed" >&2; cat "$work/stderr" >&2; exit 1; }
+echo "with no answer from hyprctl, a pgrep that cannot tell twice does not stop a lock request from locking"
+
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$lockfile"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$pgrep_slow LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_RESTORE=false \
+    run_lock
+assert_status 1
+assert_log "$three_respawns
+loginctl:terminate-session 7"
+rm -f "$lockfile" "$pgrep_fail" "$pgrep_slow" "$marker" "$respawns"
+echo "the cost: with no answer from hyprctl and no list from pgrep, a lock held by a locker vigil-lock cannot take over (restore off) reaches the failsafe, which ends the session"
+
 mk_lock '' terminate '' 1
 rm -rf "$lockfile"
 : > "$LOCK_POLICY_LOG"

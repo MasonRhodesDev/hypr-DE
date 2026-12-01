@@ -17,6 +17,7 @@ RESPAWN_WINDOW=30
 WATCH=1
 WATCH_INTERVAL=1
 COMPOSITOR_TRIES=3
+PGREP_TIMEOUT=2
 
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 fail_marker="$runtime_dir/hypr-de-lock-failed"
@@ -110,7 +111,7 @@ zombie() {
 pgrep_failing=0
 live_lockers() {
     lockers=
-    pids=$(timeout 2 pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)
+    pids=$(timeout "$PGREP_TIMEOUT" pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)
     case $? in
         0|1)
             [ "$pgrep_failing" = 0 ] || log "can list screen lockers again"
@@ -577,7 +578,16 @@ compositor_locked
 compositor=$?
 status=2
 if [ "$compositor" -ne 1 ]; then
-    if locker_alive; then
+    live_lockers
+    if [ "$compositor" -eq 2 ] && [ "$lockers" = '?' ]; then
+        log "hyprctl gives no answer and pgrep could not list screen lockers; asking pgrep again with more time"
+        PGREP_TIMEOUT=5
+        live_lockers
+        PGREP_TIMEOUT=2
+    fi
+    if [ "$compositor" -eq 2 ] && [ "$lockers" = '?' ]; then
+        log "neither hyprctl nor pgrep can tell whether the session is locked; recovering as if the lock screen crashed"
+    elif [ -n "$lockers" ]; then
         if [ "$compositor" -eq 2 ] && only_vigil_lock; then
             log "hyprctl gives no answer and only vigil-lock is alive; asking it to lock, which joins a lock it already holds"
             lock "$LOCK_TIMEOUT" --wait --no-warn --grace 0 || log "vigil-lock exited $status; the live vigil-lock stays the lock"

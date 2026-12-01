@@ -175,7 +175,10 @@ in three tries, that never reads as unlocked: a live locker counts as the lock,
 and with none the run recovers as on a crashed lock screen. So a compositor
 that stalls just as you unlock can lock the session again. When the live
 locker is vigil-lock, the request still runs vigil-lock, which joins a lock it
-already holds. Two requests at once are safe:
+already holds. When `pgrep` cannot list the lockers either, even on a second
+try with 5 s, a request recovers the same way, so a stalled machine never
+leaves a lock request undone. The cost is that a lock held by a locker that
+vigil-lock cannot take over then reaches the failsafe. Two requests at once are safe:
 vigil-lock joins a lock that is already starting, and only one `lock-cmd.sh`
 at a time may fall back (a lock file in `$XDG_RUNTIME_DIR`), so a second run
 finds the first one's locker and stops there instead of reaching the failsafe.
