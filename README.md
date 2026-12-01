@@ -163,9 +163,10 @@ and accepts only an active wayland session on Hyprland's seat. Until one
 resolves it logs why and retries every 2 s, and systemd never stops restarting
 it. A `lock-cmd.sh` that has not returned after 120 s is killed, a critical
 notification says so, and its failsafe runs unless a locker holds the lock.
-A live locker counts there unless `hyprctl locked` answers false, so a stale
-Hyprland instance after a relaunch never ends a locked session. The next
-request runs it again.
+If Hyprland was relaunched on the same display, so the session's instance
+signature is stale, the failsafe asks the new instance. A live locker counts
+only when that instance answers locked or gives no answer. The next request
+runs it again.
 
 A session counts as locked only when the compositor holds the lock **and** a
 locker of yours is alive on this display. If `hyprctl locked` gives no answer

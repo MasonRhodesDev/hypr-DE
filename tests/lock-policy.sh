@@ -790,6 +790,24 @@ fi
 rm -rf "$work/glob"
 echo "a watcher whose pgrep cannot tell never globs its marker against the working directory"
 
+mk_lock '' warn
+stalls="$work/hyprctl-stalls"
+printf 'stall\nstall\nstall\n' > "$stalls"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+grep -q 'allow_session_lock_restore is off' "$work/stderr" && {
+    echo "with restore off a stale no-answer reached the failsafe, though hyprctl answered unlocked when asked again" >&2
+    cat "$work/stderr" >&2; exit 1; }
+rm -f "$stalls" "$marker"
+mk_lock
+echo "with restore off, a first lock whose hyprctl stalled asks again before the failsafe and locks the unlocked session"
+
 start_holder wayland-other
 rm -f "$marker" "$respawns"
 : > "$LOCK_POLICY_LOG"
@@ -1037,13 +1055,31 @@ assert_log 'loginctl:terminate-session 7'
 : > "$gone"
 start_holder "$display"
 : > "$LOCK_POLICY_LOG"
+rm -f "$marker"
 HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone run_lock --failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+sleep 300 &
+relaunched_pid=$!
+mkdir -p "$work/hypr/relaunched-instance"
+printf '%s\n%s\n' "$relaunched_pid" "$display" > "$work/hypr/relaunched-instance/hyprland.lock"
+: > "$LOCK_POLICY_LOG"
+HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
+    LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
 assert_status 0
 assert_log ''
+: > "$LOCK_POLICY_LOG"
+rm -f "$marker"
+HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
+    LOCK_POLICY_COMPOSITOR_LOCKED=false run_lock --failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+kill "$relaunched_pid"
+rm -rf "$work/hypr/relaunched-instance"
 stop_holders
 rm -f "$gone"
 rm -f "$marker"
-echo "the deadline failsafe leaves a held lock alone, even with a stale Hyprland instance, says when it cannot tell whether the session is locked, and otherwise runs the configured failsafe, starting no locker"
+echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland instance unless Hyprland, relaunched on this display, says the session is locked, says when it cannot tell whether the session is locked, and otherwise runs the configured failsafe, starting no locker"
 
 mk_libexec session-locked.sh
 mk_libexec dpms-off-if-locked.sh
