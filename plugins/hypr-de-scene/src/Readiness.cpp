@@ -221,3 +221,19 @@ std::string Scene::jsonString(std::string_view text) {
     }
     return out + "\"";
 }
+
+bool Scene::CPresses::begin(const SPress& press, bool taken) {
+    if (taken)
+        m_taken.insert(press);
+    else
+        m_taken.erase(press);
+    return taken;
+}
+
+bool Scene::CPresses::end(const SPress& press) {
+    return m_taken.erase(press) > 0;
+}
+
+bool Scene::CPresses::held(const SPress& press) const {
+    return m_taken.contains(press);
+}

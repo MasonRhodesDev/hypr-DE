@@ -155,6 +155,34 @@ int main() {
         check(!reasonName(REASON).empty() && reasonName(REASON) != "?", std::format("reason {} has a name", static_cast<int>(REASON)));
     check(reasonName(eReason::QUIET) == "quiet" && reasonName(eReason::MANUAL) == "manual", "reasons are named as the journal lines say");
 
+    {
+        CPresses     presses;
+        const SPress LEFT{eChannel::BUTTON, 0, 272};
+        check(presses.begin(LEFT, true) && presses.held(LEFT), "a press the hold takes is remembered");
+        check(presses.end(LEFT), "its release is taken too, even once the scene has let go");
+        check(!presses.end(LEFT), "a second release of it passes");
+    }
+    {
+        CPresses     presses;
+        const SPress LEFT{eChannel::BUTTON, 0, 272};
+        check(!presses.begin(LEFT, false), "a press made before the hold passes");
+        check(!presses.end(LEFT), "and its release during the hold passes, so no button stays down");
+    }
+    {
+        CPresses     presses;
+        const SPress FINGER{eChannel::TOUCH, 0, 0};
+        presses.begin(FINGER, true);
+        check(!presses.begin(FINGER, false) && !presses.held(FINGER), "a press that passes forgets a taken one whose release never came");
+        check(!presses.end(FINGER), "so the release of the press that passed is not taken");
+    }
+    {
+        CPresses presses;
+        presses.begin({eChannel::TOUCH, 0, 0}, true);
+        presses.begin({eChannel::TABLET_TIP, 7, 0}, true);
+        check(!presses.end({eChannel::BUTTON, 0, 0}) && !presses.end({eChannel::TABLET_TIP, 8, 0}), "presses on another channel or device do not pair");
+        check(presses.end({eChannel::TOUCH, 0, 0}) && presses.end({eChannel::TABLET_TIP, 7, 0}), "each release pairs with its own press");
+    }
+
     std::cout << (failures ? std::format("{} failed\n", failures) : "all passed\n");
     return failures ? 1 : 0;
 }

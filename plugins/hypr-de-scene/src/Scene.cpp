@@ -17,10 +17,12 @@
 #include <aquamarine/backend/DRM.hpp>
 #include <xf86drmMode.h>
 #include <algorithm>
+#include <bit>
 #include <fstream>
 #include <memory>
 #include <ranges>
 #include <sstream>
+#include <type_traits>
 #include <utility>
 
 using namespace Scene;
@@ -86,6 +88,13 @@ class CScene::CKeyHold : public IKeyboardEventHandler {
     CScene& m_scene;
 };
 
+static_assert(!std::is_polymorphic_v<Hyprutils::Memory::Impl_::impl_base>,
+              "Hyprland keeps a weak pointer to the key hold past an unload, which is safe only while its control block calls no code in this module");
+
+static uintptr_t toolID(const SP<Aquamarine::ITabletTool>& tool) {
+    return std::bit_cast<uintptr_t>(tool.get());
+}
+
 // a mirror shows another output's frame, and an output that is off shows none
 static bool showsOwnFrame(const PHLMONITOR& monitor) {
     return monitor->m_enabled && monitor->m_dpmsStatus && !monitor->isMirror();
@@ -129,21 +138,26 @@ CScene::CScene(const SSettings& settings) : m_settings(settings) {
     // the lock screen takes input from its first moment, before any frame shows it
     m_listeners.lock                = g_pSessionLockManager->m_events.lock.listen([this] { fade(eReason::LOCK); });
 
-    holdInput(events.input.mouse.button, "button");
+    holdPaired(events.input.mouse.button, "button", [](const auto& e) {
+        return std::pair{SPress{eChannel::BUTTON, 0, e.button}, e.state == WL_POINTER_BUTTON_STATE_PRESSED ? ePhase::BEGIN : ePhase::END};
+    });
     holdInput(events.input.mouse.axis, "axis");
-    holdInput(events.input.touch.down, "touch");
-    holdInput(events.input.touch.up, "touch");
-    holdInput(events.input.touch.motion, "touch");
-    holdInput(events.input.tablet.axis, "tablet");
-    holdInput(events.input.tablet.button, "tablet");
-    holdInput(events.input.tablet.proximity, "tablet");
-    holdInput(events.input.tablet.tip, "tablet");
-    holdInput(events.gesture.swipe.begin, "gesture");
-    holdInput(events.gesture.swipe.update, "gesture");
-    holdInput(events.gesture.swipe.end, "gesture");
-    holdInput(events.gesture.pinch.begin, "gesture");
-    holdInput(events.gesture.pinch.update, "gesture");
-    holdInput(events.gesture.pinch.end, "gesture");
+    holdPaired(events.input.touch.down, "touch", [](const auto& e) { return std::pair{SPress{eChannel::TOUCH, 0, e.touchID}, ePhase::BEGIN}; });
+    holdPaired(events.input.touch.up, "touch", [](const auto& e) { return std::pair{SPress{eChannel::TOUCH, 0, e.touchID}, ePhase::END}; });
+    holdPaired(events.input.touch.cancel, "touch", [](const auto& e) { return std::pair{SPress{eChannel::TOUCH, 0, e.touchID}, ePhase::END}; });
+    holdPaired(events.input.touch.motion, "touch", [](const auto& e) { return std::pair{SPress{eChannel::TOUCH, 0, e.touchID}, ePhase::MOVE}; });
+    holdPaired(events.input.tablet.axis, "tablet", [](const auto& e) { return std::pair{SPress{eChannel::TABLET_PROXIMITY, toolID(e.tool), 0}, ePhase::MOVE}; });
+    holdPaired(events.input.tablet.button, "tablet",
+               [](const auto& e) { return std::pair{SPress{eChannel::TABLET_BUTTON, toolID(e.tool), e.button}, e.down ? ePhase::BEGIN : ePhase::END}; });
+    holdPaired(events.input.tablet.proximity, "tablet",
+               [](const auto& e) { return std::pair{SPress{eChannel::TABLET_PROXIMITY, toolID(e.tool), 0}, e.in ? ePhase::BEGIN : ePhase::END}; });
+    holdPaired(events.input.tablet.tip, "tablet", [](const auto& e) { return std::pair{SPress{eChannel::TABLET_TIP, toolID(e.tool), 0}, e.in ? ePhase::BEGIN : ePhase::END}; });
+    holdPaired(events.gesture.swipe.begin, "gesture", [](const auto&) { return std::pair{SPress{eChannel::SWIPE}, ePhase::BEGIN}; });
+    holdPaired(events.gesture.swipe.update, "gesture", [](const auto&) { return std::pair{SPress{eChannel::SWIPE}, ePhase::MOVE}; });
+    holdPaired(events.gesture.swipe.end, "gesture", [](const auto&) { return std::pair{SPress{eChannel::SWIPE}, ePhase::END}; });
+    holdPaired(events.gesture.pinch.begin, "gesture", [](const auto&) { return std::pair{SPress{eChannel::PINCH}, ePhase::BEGIN}; });
+    holdPaired(events.gesture.pinch.update, "gesture", [](const auto&) { return std::pair{SPress{eChannel::PINCH}, ePhase::MOVE}; });
+    holdPaired(events.gesture.pinch.end, "gesture", [](const auto&) { return std::pair{SPress{eChannel::PINCH}, ePhase::END}; });
 
     // armed by the first output the scene covers, and there from the start so a fade always finishes
     m_timer = makeShared<CEventLoopTimer>(std::nullopt, [this](SP<CEventLoopTimer>, void*) { onTimer(); }, nullptr);
@@ -173,6 +187,25 @@ template <typename TSignal>
 void CScene::holdInput(TSignal& signal, const char* kind) {
     m_listeners.input.emplace_back(signal.listen([this, kind](const auto&, Event::SCallbackInfo& info) {
         if (swallow(kind))
+            info.cancelled = true;
+    }));
+}
+
+template <typename TSignal, typename TPress>
+void CScene::holdPaired(TSignal& signal, const char* kind, TPress press) {
+    m_listeners.input.emplace_back(signal.listen([this, kind, press](const auto& event, Event::SCallbackInfo& info) {
+        const auto [PRESS, PHASE] = press(event);
+        bool taken                = false;
+        switch (PHASE) {
+            case ePhase::BEGIN: taken = m_presses.begin(PRESS, swallow(kind)); break;
+            case ePhase::MOVE: taken = swallow(kind) || m_presses.held(PRESS); break;
+            case ePhase::END:
+                taken = m_presses.end(PRESS);
+                if (taken && m_state == eState::COVERING)
+                    drop(kind);
+                break;
+        }
+        if (taken)
             info.cancelled = true;
     }));
 }
