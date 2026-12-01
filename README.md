@@ -347,13 +347,17 @@ While the scene covers an output, layers and windows that map under it skip
 their open animation, and nothing typed lands in a window nobody can see.
 Hyprland's keybinds and its VT switch still run first, so Super+L locks the
 session and Ctrl+Alt+F2 reaches a text console; a key no bind takes is kept
-from every client. Clicks, scrolls, touches and gestures are dropped before
-Hyprland's binds see them, so a mouse bind such as Super+scroll does nothing
-until the fade starts, when input comes back. That includes a lock command
-bound to a mouse button or a gesture. The scene lets go at the latest 5 s
-after it first covers an output by default, and up to 10 s when
+from every client. A click, scroll, touch, gesture or pen stroke that starts
+while the scene covers is dropped before Hyprland's binds see it, and so is
+its release, touch up or gesture end, even when that comes after the scene
+lets go. One that started before the scene covered ends as usual, so no
+button or finger is left down. A mouse bind such as Super+scroll does
+nothing until the fade starts, when input comes back. That includes a lock
+command bound to a mouse button or a gesture. The scene lets go at the
+latest 5 s after it first covers an output by default, and up to 10 s when
 `HYPR_DE_SCENE_TIMEOUT` raises it, so press the lock again then or lock with
-a key such as Super+L, which works at once. While no output is covered, nothing is held.
+a key such as Super+L, which works at once. While no output is covered, the
+scene takes no new input.
 
 It never holds for long. It lets go 1.5 s after the last `scene expect` or
 `scene ready` when the session never says it is ready, after 5 s whatever
