@@ -237,3 +237,7 @@ bool Scene::CPresses::end(const SPress& press) {
 bool Scene::CPresses::held(const SPress& press) const {
     return m_taken.contains(press);
 }
+
+bool Scene::CPresses::empty() const {
+    return m_taken.empty();
+}

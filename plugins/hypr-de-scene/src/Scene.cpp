@@ -29,6 +29,7 @@ using namespace Scene;
 
 // readbacks per output while covering, during the fade, and after release
 static constexpr std::array<int, 3> DUMP_BUDGET = {8, 1, 2};
+static constexpr Span               PAIRED_HOLD = Span{10000};
 
 struct SFramebufferID {
     uint32_t    id = 0;
@@ -203,6 +204,8 @@ void CScene::holdPaired(TSignal& signal, const char* kind, TPress press) {
                 taken = m_presses.end(PRESS);
                 if (taken && m_state == eState::COVERING)
                     drop(kind);
+                if (m_state == eState::RELEASED && m_presses.empty() && m_settings.dumpDir.empty())
+                    wake(Span{1});
                 break;
         }
         if (taken)
@@ -404,8 +407,12 @@ void CScene::finish() {
 
     const bool DUMPING = !m_settings.dumpDir.empty();
     auto       stage   = std::move(m_listeners.renderStage);
+    auto       input   = std::move(m_listeners.input);
     m_listeners        = {};
     m_logos.clear();
+    m_pairedUntil = Time::steadyNow() + PAIRED_HOLD;
+    if (!m_presses.empty())
+        m_listeners.input = std::move(input);
 
     // a test reads back the frames after the scene is gone, and then the last listener goes
     if (DUMPING) {
@@ -415,7 +422,10 @@ void CScene::finish() {
     }
 
     m_outputs.clear();
-    dropTimer();
+    if (m_presses.empty())
+        dropTimer();
+    else
+        wake(PAIRED_HOLD);
 }
 
 void CScene::onTimer() {
@@ -427,11 +437,19 @@ void CScene::onTimer() {
             else
                 wake(std::chrono::ceil<Span>(m_settings.fade - (Time::steadyNow() - m_fadeStart)));
             break;
-        case eState::RELEASED:
+        case eState::RELEASED: {
+            auto input  = std::move(m_listeners.input);
             m_listeners = {};
             m_outputs.clear();
+            const auto NOW = Time::steadyNow();
+            if (!m_presses.empty() && NOW < m_pairedUntil) {
+                m_listeners.input = std::move(input);
+                wake(std::chrono::ceil<Span>(m_pairedUntil - NOW));
+                break;
+            }
             dropTimer();
             break;
+        }
     }
 }
 

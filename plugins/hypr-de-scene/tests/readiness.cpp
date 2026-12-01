@@ -161,6 +161,7 @@ int main() {
         check(presses.begin(LEFT, true) && presses.held(LEFT), "a press the hold takes is remembered");
         check(presses.end(LEFT), "its release is taken too, even once the scene has let go");
         check(!presses.end(LEFT), "a second release of it passes");
+        check(presses.empty(), "and then no taken press remains, so nothing needs its release kept");
     }
     {
         CPresses     presses;

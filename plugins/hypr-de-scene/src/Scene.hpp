@@ -117,6 +117,7 @@ namespace Scene {
         eReason                  m_reason = eReason::HOLD;
         SRecord                  m_record;
         Time::steady_tp          m_fadeStart;
+        Time::steady_tp          m_pairedUntil;
         int                      m_dropped       = 0;
         bool                     m_fallbackNoted = false;
         SP<CKeyHold>             m_keyHold;
