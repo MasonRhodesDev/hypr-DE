@@ -513,7 +513,12 @@ deadline_failsafe() {
         compositor=$?
         [ "$compositor" -eq 0 ] && locker_alive && return 0
     elif [ "$compositor" -ne 1 ]; then
-        locker_alive && return 0
+        live_lockers
+        if [ "$compositor" -eq 2 ] && [ "$lockers" = '?' ]; then
+            log "neither hyprctl nor pgrep can tell whether the session is locked, so no locker counts as the lock"
+        elif [ -n "$lockers" ]; then
+            return 0
+        fi
     fi
     [ "$compositor" -eq 0 ] && crashed_at_entry=1
     [ "$compositor" -eq 2 ] && crashed_at_entry=2
