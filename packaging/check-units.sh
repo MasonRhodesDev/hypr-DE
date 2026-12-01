@@ -80,7 +80,7 @@ fi
 
 for f in "$UNITDIR"/*.service "$UNITDIR"/*/*.conf; do
     [[ -f "$f" ]] || continue
-    while IFS='=' read -r key value; do
+    while IFS='=' read -r key value || [[ -n "$key" ]]; do
         [[ "$key" == OnFailure || "$key" == OnSuccess ]] || continue
         read -ra targets <<< "$value"
         for target in "${targets[@]}"; do

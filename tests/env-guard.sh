@@ -136,17 +136,51 @@ check "$got" \
 
 echo
 echo "== a portal failure, not a timer, runs the guard"
+units="$root/dist/systemd/user"
 for unit in xdg-desktop-portal-hyprland.service xdg-desktop-portal.service; do
-    if grep -qx 'OnFailure=wayland-env-guard.service' "$root/dist/systemd/user/$unit.d"/*.conf 2>/dev/null; then
-        ok "$unit runs the guard when it fails"
+    if grep -qx 'OnFailure=wayland-env-guard-on-failure.service' "$units/$unit.d"/*.conf 2>/dev/null; then
+        ok "$unit runs the rate-limited repair when it fails"
     else
-        bad "$unit has no OnFailure=wayland-env-guard.service drop-in"
+        bad "$unit has no OnFailure=wayland-env-guard-on-failure.service drop-in"
     fi
 done
+handler="$units/wayland-env-guard-on-failure.service"
+if grep -qx 'StartLimitIntervalSec=10min' "$handler" && grep -qx 'StartLimitBurst=3' "$handler"; then
+    ok "a crash-looping portal gets at most three repairs in ten minutes"
+else
+    bad "the OnFailure= handler has no start limit, so a crash-looping portal is restarted forever"
+fi
+handler_exec=$(grep '^ExecStart=' "$handler")
+guard_exec=$(grep '^ExecStart=' "$units/wayland-env-guard.service")
+check "$handler_exec" "$guard_exec" "the OnFailure= handler runs the same guard" "the OnFailure= handler runs something else"
+if grep -q '^StartLimit' "$units/wayland-env-guard.service"; then
+    bad "wayland-env-guard.service is throttled, so a portal crash loop could block the .path repairs"
+else
+    ok "the .path trigger's guard keeps its own start limit, apart from portal failures"
+fi
 if [[ -e "$root/dist/systemd/user/wayland-env-guard.timer" ]]; then
     bad "wayland-env-guard.timer still ships; the repair hangs off OnFailure="
 else
     ok "no timer polls the portal stack"
+fi
+
+echo
+echo "== check-units.sh reads an OnFailure= on a last line with no newline"
+cp -r "$root/dist" "$work/dist"
+if "$root/packaging/check-units.sh" "$work/dist" >"$work/units.out" 2>&1; then
+    ok "the shipped units pass"
+else
+    bad "the shipped units fail check-units.sh"
+    cat "$work/units.out"
+fi
+printf '[Unit]\nOnFailure=no-such-handler.service' >"$work/dist/systemd/user/xdg-desktop-portal.service.d/on-failure.conf"
+if "$root/packaging/check-units.sh" "$work/dist" >"$work/units.out" 2>&1; then
+    bad "check-units.sh missed an OnFailure= with no trailing newline"
+elif grep -q 'OnFailure=no-such-handler.service names a unit this package does not ship' "$work/units.out"; then
+    ok "an unshipped OnFailure= target on the last line fails check-units.sh"
+else
+    bad "check-units.sh failed for another reason"
+    cat "$work/units.out"
 fi
 
 exit "$fail"
