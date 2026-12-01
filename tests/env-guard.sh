@@ -138,13 +138,28 @@ echo
 echo "== a portal failure, not a timer, runs the guard"
 units="$root/dist/systemd/user"
 for unit in xdg-desktop-portal-hyprland.service xdg-desktop-portal.service; do
-    if grep -qx 'OnFailure=wayland-env-guard-on-failure.service' "$units/$unit.d"/*.conf 2>/dev/null; then
-        ok "$unit runs the rate-limited repair when it fails"
+    if grep -qx 'OnFailure=wayland-env-guard-on-failure@%N.service' "$units/$unit.d"/*.conf 2>/dev/null; then
+        ok "$unit runs its own rate-limited repair when it fails"
     else
-        bad "$unit has no OnFailure=wayland-env-guard-on-failure.service drop-in"
+        bad "$unit has no OnFailure=wayland-env-guard-on-failure@%N.service drop-in"
     fi
 done
-handler="$units/wayland-env-guard-on-failure.service"
+verify_portal() {
+    local d="$work/units-$1"
+    mkdir -p "$d/$1.d" "$work/runtime-$1"
+    printf '[Unit]\nDescription=stand-in for %s\n\n[Service]\nExecStart=/bin/true\n' "$1" >"$d/$1"
+    cp "$units/$1.d/on-failure.conf" "$d/$1.d/"
+    sed "s|@LIBEXECDIR@|$root/dist/libexec|g" "$units/wayland-env-guard-on-failure@.service" \
+        >"$d/wayland-env-guard-on-failure@.service"
+    env -i PATH=/usr/bin:/bin HOME="$work" XDG_RUNTIME_DIR="$work/runtime-$1" SYSTEMD_UNIT_PATH="$d:" \
+        systemd-analyze --user verify --man=no "$d/$1" 2>&1
+}
+for unit in xdg-desktop-portal-hyprland.service xdg-desktop-portal.service; do
+    out=$(verify_portal "$unit")
+    check "$?:$out" "0:" "systemd loads $unit's drop-in and its own handler instance" \
+        "systemd-analyze verify rejected $unit's OnFailure= handler"
+done
+handler="$units/wayland-env-guard-on-failure@.service"
 if grep -qx 'StartLimitIntervalSec=10min' "$handler" && grep -qx 'StartLimitBurst=3' "$handler"; then
     ok "a crash-looping portal gets at most three repairs in ten minutes"
 else
@@ -180,6 +195,14 @@ elif grep -q 'OnFailure=no-such-handler.service names a unit this package does n
     ok "an unshipped OnFailure= target on the last line fails check-units.sh"
 else
     bad "check-units.sh failed for another reason"
+    cat "$work/units.out"
+fi
+printf '[Service]\nExecStartPre=relative-cmd' >"$work/dist/systemd/user/xdg-desktop-portal.service.d/no-newline.conf"
+"$root/packaging/check-units.sh" "$work/dist" >"$work/units.out" 2>&1
+if grep -q 'Exec line does not start with an absolute path (ExecStartPre=relative-cmd)' "$work/units.out"; then
+    ok "a relative Exec line on the last line with no newline fails check-units.sh"
+else
+    bad "check-units.sh missed a relative Exec line with no trailing newline"
     cat "$work/units.out"
 fi
 
