@@ -155,7 +155,7 @@ install -d %{buildroot}%{_datadir}/lmtt/modules
 install -Dpm644 dist-build/lmtt-system-modules/* -t %{buildroot}%{_datadir}/lmtt/modules/
 
 %post
-%systemd_user_post swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service wayland-env-guard.path wayland-env-guard.service wayland-env-guard-on-failure.service hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
+%systemd_user_post swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service wayland-env-guard.path wayland-env-guard.service hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
 %{_libexecdir}/hypr-de/hypr-de-sys-setup >/dev/null 2>&1 || :
 
 %posttrans
@@ -165,7 +165,7 @@ systemctl --global disable --no-reload waybar-watchdog.timer >/dev/null 2>&1 || 
 systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 || :
 
 %preun
-%systemd_user_preun swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service wayland-env-guard.path wayland-env-guard.service wayland-env-guard-on-failure.service hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
+%systemd_user_preun swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service wayland-env-guard.path wayland-env-guard.service hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
 
 %post gaming
 %systemd_user_post bp-game-focus.service steam-clean-shutdown.service
