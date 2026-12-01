@@ -486,6 +486,8 @@ case "${1:-}" in
         exit
         ;;
     --idle)
+        [ -z "${VIGIL_IDLE_WARNING_SECONDS:-}" ] || \
+            log "ignoring VIGIL_IDLE_WARNING_SECONDS: the idle warning is idle_warning in $LOCK_CONF"
         set -- --idle $((LOCK_TIMEOUT + IDLE_WARNING)) --wait --warn "$IDLE_WARNING"
         ;;
     --sleep)

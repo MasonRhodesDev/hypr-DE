@@ -111,8 +111,11 @@ logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 
 : > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
 VIGIL_IDLE_WARNING_SECONDS=7 run_lock --idle
 assert_log 'vigil-lock:--wait --warn 10'
+grep -q 'ignoring VIGIL_IDLE_WARNING_SECONDS: the idle warning is idle_warning in' "$work/stderr" || {
+    echo "a set but ignored VIGIL_IDLE_WARNING_SECONDS must be logged" >&2; cat "$work/stderr" >&2; exit 1; }
 echo "the session environment cannot change the idle warning"
 
 : > "$LOCK_POLICY_LOG"
