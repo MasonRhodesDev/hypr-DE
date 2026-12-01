@@ -395,6 +395,14 @@ recover_crashed_lock() {
             ;;
     esac
     if restore_off; then
+        if [ "$crashed_at_entry" = 2 ]; then
+            compositor_locked
+            case $? in
+                0) crashed_at_entry=1 ;;
+                1) return 2 ;;
+                *) ;;
+            esac
+        fi
         log "misc:allow_session_lock_restore is off in the Hyprland config, so no locker can take over the crashed lock screen"
         fail_closed
         return 1
@@ -470,12 +478,35 @@ watch_lockers() {
 
 # The listener runs this once it has killed a lock request that outlived its deadline. A live locker
 # on a compositor that is locked, or gives no answer, is the lock; anything else gets the failsafe.
+relaunched_instance() {
+    relaunched=
+    for instance_lock in "$runtime_dir"/hypr/*/hyprland.lock; do
+        [ -f "$instance_lock" ] || continue
+        candidate=${instance_lock%/hyprland.lock}
+        candidate=${candidate##*/}
+        [ "$candidate" != "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || continue
+        candidate_pid=$(sed -n 1p "$instance_lock" 2>/dev/null)
+        candidate_display=$(sed -n 2p "$instance_lock" 2>/dev/null)
+        case $candidate_pid in ''|*[!0-9]*) continue ;; *) ;; esac
+        if [ ! -d "/proc/$candidate_pid" ] || [ "$candidate_display" != "${WAYLAND_DISPLAY:-}" ]; then
+            continue
+        fi
+        [ -z "$relaunched" ] || return 1
+        relaunched=$candidate
+    done
+    [ -n "$relaunched" ]
+}
+
 deadline_failsafe() {
     compositor_locked
     compositor=$?
-    if [ "$compositor" -ne 1 ] || [ "$instance_gone" = 1 ]; then
-        locker_alive && return 0
+    if [ "$instance_gone" = 1 ] && relaunched_instance; then
+        log "Hyprland runs again on $WAYLAND_DISPLAY as instance $relaunched; asking it instead"
+        HYPRLAND_INSTANCE_SIGNATURE=$relaunched
+        compositor_locked
+        compositor=$?
     fi
+    [ "$compositor" -ne 1 ] && locker_alive && return 0
     [ "$compositor" -eq 0 ] && crashed_at_entry=1
     [ "$compositor" -eq 2 ] && crashed_at_entry=2
     log "a lock request did not finish within the lock listener's deadline and no locker holds the lock"
