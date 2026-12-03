@@ -111,8 +111,12 @@ logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 
 : > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
 VIGIL_IDLE_WARNING_SECONDS=7 run_lock --idle
-assert_log 'vigil-lock:--wait --warn 7'
+assert_log 'vigil-lock:--wait --warn 10'
+grep -q 'ignoring VIGIL_IDLE_WARNING_SECONDS: the idle warning is idle_warning in' "$work/stderr" || {
+    echo "a set but ignored VIGIL_IDLE_WARNING_SECONDS must be logged" >&2; cat "$work/stderr" >&2; exit 1; }
+echo "the session environment cannot change the idle warning"
 
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_VIGIL_STATUS=3 run_lock --idle
@@ -858,11 +862,31 @@ loginctl:terminate-session 7'
     exit 1; }
 echo "a vigil-lock that never confirms is bounded and reaches the failsafe"
 
-: > "$LOCK_POLICY_LOG"
-VIGIL_IDLE_WARNING_SECONDS='1 0' run_lock --idle
-assert_status 0
-assert_log 'vigil-lock:--wait --warn 10'
-echo "a malformed idle warning falls back to the default instead of aborting the lock"
+if ! unshare -r true 2>/dev/null; then
+    echo "skip: no user namespace to own lock.conf as root, so idle_warning is not exercised"
+else
+    lock_shell='unshare -r'
+    rm -f "$lock_conf"
+    printf 'idle_warning = 7\n' > "$lock_conf"
+    chmod 644 "$lock_conf"
+    : > "$LOCK_POLICY_LOG"
+    VIGIL_IDLE_WARNING_SECONDS=20 run_lock --idle
+    assert_status 0
+    assert_log 'vigil-lock:--wait --warn 7'
+    for bad in 61 07 '1 0' -1 ''; do
+        printf 'idle_warning = %s\n' "$bad" > "$lock_conf"
+        : > "$LOCK_POLICY_LOG"
+        : > "$work/stderr"
+        run_lock --idle
+        assert_status 0
+        assert_log 'vigil-lock:--wait --warn 10'
+        grep -q "ignoring idle_warning=$bad in" "$work/stderr" || {
+            echo "idle_warning='$bad' was not reported as ignored" >&2; cat "$work/stderr" >&2; exit 1; }
+    done
+    rm -f "$lock_conf"
+    lock_shell=
+    echo "idle_warning in a root-owned lock.conf sets the idle warning, and a value outside 0 to 60 falls back to 10"
+fi
 
 mk_lock
 : > "$LOCK_POLICY_LOG"
