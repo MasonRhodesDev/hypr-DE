@@ -122,7 +122,7 @@ steam-clean-shutdown user units.
 %build
 cp -a dist dist-build
 LIBEXECDIR=%{_libexecdir}/hypr-de \
-WAYBAR_CFFI=%{_libdir}/waybar/workspace_buttons.so \
+WAYBAR_CFFI=%{_prefix}/lib64/waybar/workspace_buttons.so \
 SCENE_PLUGIN=%{_prefix}/lib/hypr-de/hypr-de-scene.so \
     ./packaging/substitute.sh dist-build
 mkdir -p dist-build/lmtt-system-modules
