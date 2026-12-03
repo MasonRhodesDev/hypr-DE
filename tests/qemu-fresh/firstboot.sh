@@ -6,6 +6,8 @@ exec >>/var/log/get-hypr-de.log 2>&1
 echo "=== hypr-de firstboot $(date -Is) ==="
 echo running >/var/lib/hypr-de-firstboot.status
 trap 'echo fail >/var/lib/hypr-de-firstboot.status' ERR
+user=${GUEST_USER:-}
+[[ -n "$user" ]] || { echo "GUEST_USER is not set"; echo fail >/var/lib/hypr-de-firstboot.status; exit 1; }
 
 [ -f /etc/pacman.conf ] && sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 5/' /etc/pacman.conf
 
@@ -23,7 +25,6 @@ done
     exit 1
 }
 
-user=mason
 uid=$(id -u "$user")
 loginctl enable-linger "$user" || true
 systemctl start "user@$uid.service" || true

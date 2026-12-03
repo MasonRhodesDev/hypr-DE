@@ -326,9 +326,9 @@ shell	get-hypr-de.sh	SC2292	1c74cb8391fa2d82	2	if [ -n "$user" ] && [ "$user" !=
 shell	get-hypr-de.sh	SC2292	4b3099891e3b19ee	2	[ "$GAMING" = 1 ] && pkgs+=(hypr-de-gaming)
 shell	get-hypr-de.sh	SC2292	80a15ab224e7088b	1	if [ -n "${HYPR_DE_INSTALLER_LIB:-}" ]; then
 shell	get-hypr-de.sh	SC2292	8d7ba4a38680b95a	1	[ "$rc" -eq 0 ] && return 0
-shell	get-hypr-de.sh	SC2292	ae649c197cf83ed5	1	[ "$got" = "$KEY_FPR" ] || die "mason repo key fingerprint mismatch (got $got)"
 shell	get-hypr-de.sh	SC2292	b6e673c9c8c991fc	1	if [ "$(id -u)" -ne 0 ]; then
 shell	get-hypr-de.sh	SC2292	bb14fabbe0de56b0	1	if [ "$SETUP" = 1 ]; then
+shell	get-hypr-de.sh	SC2292	cddaa927713b0ee6	1	[ "$got" = "$KEY_FPR" ] || die "hypr-DE repo key fingerprint mismatch (got $got)"
 shell	get-hypr-de.sh	SC2292	d7d6f72f373c5f9b	1	if [ "$got" != "$want" ]; then
 shell	get-hypr-de.sh	SC2292	f2aaa21f9c9701d3	1	if [ "$DISTRO" = arch ]; then
 shell	get-hypr-de.sh	SC2292	fbd3c492bcbe0eb6	1	if [ "$i" -eq "$tries" ]; then
@@ -936,7 +936,6 @@ shell	tests/qemu-fresh/lock-check.sh	SC2312	78809db14b3c7afc	1	[ -n "$(loginctl 
 shell	tests/qemu-fresh/lock-check.sh	SC2312	999431fba42dfbe8	1	eval "$(systemctl --user show-environment 2>/dev/null \
 shell	tests/qemu-fresh/lock-check.sh	SC2312	f88adc770d8bd584	1	ok "graphical session is $gsid (seat $(loginctl show-session "$gsid" -p Seat --value 2>/dev/null))"
 shell	tests/qemu-fresh/run.sh	SC2016	2974530b01e3bca7	1	guest_ssh 'set -e sess=$(ls /usr/share/wayland-sessions/*uwsm*.desktop 2>/dev/null | head -1) [ -n "$sess" ] || sess=$(grep -l "Hyprland" /usr/share/wayland-sessions/*.desktop 2>/dev/null | head -1) [ -n "$sess" ] || { echo "no wayland session entry found" >&2; exit 1; } cmd=$(awk -F= "/^Exec=/{print \$2; exit}" "$sess") echo " session entry: $sess" echo " exec: $cmd" [ -f /etc/greetd/config.toml.bak ] || sudo cp /etc/greetd/config.toml /etc/greetd/config.toml.bak sudo cp /etc/greetd/config.toml.bak /etc/greetd/config.toml printf "\n[initial_session]\ncommand = \"%s\"\nuser = \"%s\"\n" "$cmd" "$USER" | sudo tee -a /etc/greetd/config.toml >/dev/null sudo systemctl restart greetd sleep 2 systemctl is-active greetd'
-shell	tests/qemu-fresh/run.sh	SC2016	909718e534e42ddc	1	guest_ssh 'for _ in $(seq 1 30); do pgrep -u mason -x waybar >/dev/null && break; sleep 1; done' 2>/dev/null || true
 shell	tests/qemu-fresh/run.sh	SC2016	da9e9f896cb174e8	1	guest_ssh 'set -e list="" for p in hypr-de hypr-de-gaming; do rpm -q "$p" >/dev/null 2>&1 && list="$list $p"; done echo " upgrading:$list" sudo dnf -y upgrade $list 2>&1 | tail -4'
 shell	tests/qemu-fresh/run.sh	SC2046	af1ccffade3c69e2	1	qemu-system-x86_64 $(qemu_args) &
 shell	tests/qemu-fresh/run.sh	SC2046	c551a245a21acd5c	1	exec qemu-system-x86_64 $(qemu_args)
@@ -956,15 +955,15 @@ shell	tests/qemu-fresh/run.sh	SC2292	b2ffdff6375918f0	1	if [ -z "$CLOUDIMG_URL" 
 shell	tests/qemu-fresh/run.sh	SC2292	b7d51ab3d38a8cdd	3	if [ -n "$holder" ] && [ -f "$WORKDIR/qemu.pid" ] && [ "$holder" = "$(cat "$WORKDIR/qemu.pid")" ]; then
 shell	tests/qemu-fresh/run.sh	SC2292	e417dc6fec8f698e	2	if [ -z "$prev" ]; then
 shell	tests/qemu-fresh/run.sh	SC2310	02a616058dedc417	1	guest_ssh true 2>/dev/null || break
+shell	tests/qemu-fresh/run.sh	SC2310	081c6ba7df3f2b03	1	if guest_ssh "pgrep -u $GUEST_USER -x Hyprland >/dev/null" 2>/dev/null; then
 shell	tests/qemu-fresh/run.sh	SC2310	67c2826e8510b6e1	1	guest_ssh 'sudo journalctl -u greetd -b --no-pager | tail -20' >&2 || true
 shell	tests/qemu-fresh/run.sh	SC2310	6e7dca5a3fc4357e	1	if guest_ssh true 2>/dev/null; then
-shell	tests/qemu-fresh/run.sh	SC2310	909718e534e42ddc	1	guest_ssh 'for _ in $(seq 1 30); do pgrep -u mason -x waybar >/dev/null && break; sleep 1; done' 2>/dev/null || true
 shell	tests/qemu-fresh/run.sh	SC2310	a484b1cffdc77049	1	guest_ssh 'systemctl is-active greetd; sudo systemctl status greetd --no-pager -l 2>&1 | tail -15' >&2 || true
 shell	tests/qemu-fresh/run.sh	SC2310	a5d9efd4fa407f8c	1	if guest_ssh 'sudo dnf -y downgrade hypr-de hypr-de-gaming >/dev/null 2>&1 || sudo dnf -y downgrade hypr-de >/dev/null 2>&1'; then
 shell	tests/qemu-fresh/run.sh	SC2310	b39fb6de3ce1aada	1	if guest_ssh "set -e
-shell	tests/qemu-fresh/run.sh	SC2310	c74ef11bcf14e36f	1	if guest_ssh 'pgrep -u mason -x Hyprland >/dev/null' 2>/dev/null; then
 shell	tests/qemu-fresh/run.sh	SC2310	cff13f0dd5a0edb8	2	guest_ssh 'sudo tail -40 /var/log/get-hypr-de.log' >&2 || true
 shell	tests/qemu-fresh/run.sh	SC2310	dd65a32c74276ecf	1	guest_ssh 'sudo systemctl reboot' || true
+shell	tests/qemu-fresh/run.sh	SC2310	ed72e74ccad5fa16	1	guest_ssh "for _ in \$(seq 1 30); do pgrep -u $GUEST_USER -x waybar >/dev/null && break; sleep 1; done" 2>/dev/null || true
 shell	tests/qemu-fresh/run.sh	SC2310	f9e57172086325a5	1	st=$(guest_ssh 'cat /var/lib/hypr-de-firstboot.status 2>/dev/null || echo none' 2>/dev/null || echo none)
 shell	tests/qemu-fresh/run.sh	SC2312	4fb716ba178b6619	1	echo " downgraded to $(guest_ssh 'rpm -q --qf "%{VERSION}" hypr-de' 2>/dev/null)"
 shell	tests/qemu-fresh/run.sh	SC2312	af1ccffade3c69e2	1	qemu-system-x86_64 $(qemu_args) &
