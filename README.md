@@ -303,10 +303,9 @@ first frame, so a login shows no black or empty frame and nothing of the
 desktop while it assembles. `hypr-de` does not depend on it. Load it with
 the `hl.plugin.load` line in `local.lua.example`.
 
-This readiness rule and desktop-boot's removal of its own login splash
-([desktop-boot#32](https://github.com/MasonRhodesDev/desktop-boot/pull/32))
-go together. This change merges first, then that one, and the two packages
-must be installed in the same upgrade.
+desktop-boot draws no login splash of its own and leaves covering the
+desktop while it assembles to this plugin's readiness rule, so upgrade the
+two packages together.
 
 The session says what to wait for, and the plugin decides when it has
 arrived. Each component that draws at rest declares the layer it maps from
@@ -348,9 +347,20 @@ While the scene covers an output, layers and windows that map under it skip
 their open animation, and nothing typed lands in a window nobody can see.
 Hyprland's keybinds and its VT switch still run first, so Super+L locks the
 session and Ctrl+Alt+F2 reaches a text console; a key no bind takes is kept
-from every client. Clicks, scrolls, touches and gestures are dropped before
-Hyprland's binds see them, so a mouse bind such as Super+scroll waits for the
-fade. While no output is covered, nothing is held.
+from every client. A click, scroll, touch, gesture or pen stroke that starts
+while the scene covers is dropped before Hyprland's binds see it, and so is
+its release, touch up or gesture end, even when that comes up to 10 s
+after the fade ends. A pen that came into range while the scene covered
+also has its later tip and buttons taken, until it leaves range or for up
+to 10 s after the fade ends, so a client never sees it draw without having
+seen it arrive. An input that started before the scene covered ends as usual,
+so no button or finger is left down. A mouse bind such as Super+scroll does
+nothing until the fade starts, when input comes back. That includes a lock
+command bound to a mouse button or a gesture. The scene lets go at the
+latest 5 s after it first covers an output by default, and up to 10 s when
+`HYPR_DE_SCENE_TIMEOUT` raises it, so press the lock again then or lock with
+a key such as Super+L, which works at once. While no output is covered, the
+scene takes no new input.
 
 It never holds for long. It lets go 1.5 s after the last `scene expect` or
 `scene ready` when the session never says it is ready, after 5 s whatever
