@@ -1,29 +1,44 @@
 #!/bin/bash
 set -uo pipefail
 
-reloaded=0
-for sock in /run/user/*/hypr/*/.socket.sock; do
-    [ -S "$sock" ] || continue
+MAX_SOCKETS=8
 
-    rest=${sock#/run/user/}
-    uid=${rest%%/*}
-    sig=${sock%/.socket.sock}
-    sig=${sig##*/}
+reload_as() {
+    timeout -k 5 15 runuser -u "$1" -- env \
+        XDG_RUNTIME_DIR="$2" \
+        HYPRLAND_INSTANCE_SIGNATURE="$3" \
+        hyprctl reload >/dev/null 2>&1
+}
+
+reloaded=0
+for run in /run/user/*; do
+    uid=${run#/run/user/}
     case "$uid" in ''|*[!0-9]*) continue ;; esac
+
+    socks=()
+    for sock in "$run"/hypr/*/.socket.sock; do
+        [ -S "$sock" ] || continue
+        socks+=("$sock")
+    done
+    (( ${#socks[@]} > 0 )) || continue
 
     user=$(id -nu "$uid" 2>/dev/null) || continue
 
-    [ "$(stat -c %u "$sock" 2>/dev/null)" = "$uid" ] || continue
+    if (( ${#socks[@]} > MAX_SOCKETS )); then
+        echo "hypr-DE: $user has more than $MAX_SOCKETS Hyprland sockets; reloading none of them"
+        continue
+    fi
 
     pgrep -u "$uid" -x Hyprland >/dev/null 2>&1 || continue
 
-    if runuser -u "$user" -- env \
-        XDG_RUNTIME_DIR="/run/user/$uid" \
-        HYPRLAND_INSTANCE_SIGNATURE="$sig" \
-        hyprctl reload >/dev/null 2>&1
-    then
-        reloaded=$((reloaded + 1))
-    fi
+    for sock in "${socks[@]}"; do
+        [ "$(stat -c %u "$sock" 2>/dev/null)" = "$uid" ] || continue
+        sig=${sock%/.socket.sock}
+        sig=${sig##*/}
+        if reload_as "$user" "$run" "$sig"; then
+            reloaded=$((reloaded + 1))
+        fi
+    done
 done
 
 [ "$reloaded" -gt 0 ] && echo "hypr-DE: reloaded $reloaded live Hyprland session(s)"
