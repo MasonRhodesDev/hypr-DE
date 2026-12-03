@@ -60,6 +60,7 @@ compositor_gone() {
 # likeliest just as a locker dies.
 compositor_locked() {
     asks=$COMPOSITOR_TRIES
+    instance_gone=0
     while :; do
         case $(timeout 2 hyprctl locked 2>/dev/null) in
             true) return 0 ;;
@@ -67,6 +68,7 @@ compositor_locked() {
         esac
         if compositor_gone; then
             log "Hyprland instance $HYPRLAND_INSTANCE_SIGNATURE is gone, so there is no lock to hold"
+            instance_gone=1
             return 1
         fi
         asks=$((asks - 1))
@@ -139,6 +141,15 @@ live_lockers() {
 locker_alive() {
     live_lockers
     [ -n "$lockers" ]
+}
+
+only_vigil_lock() {
+    [ "$lockers" != '?' ] || return 1
+    for pid in $lockers; do
+        comm=$(cat "/proc/$pid/comm" 2>/dev/null) || return 1
+        [ "$comm" = vigil-lock ] || return 1
+    done
+    return 0
 }
 
 # Hyprland keeps a session locked after its locker dies, so a locked compositor alone proves nothing.
@@ -241,7 +252,7 @@ fallback_lock() {
                 fi
                 pid=$!
                 sleep 1
-                if [ "$crashed_at_entry" = 1 ]; then
+                if [ "$crashed_at_entry" != 0 ]; then
                     log "$1 started, but on a crashed lock screen a running locker proves nothing"
                 elif kill -0 "$pid" 2>/dev/null; then
                     log "locked with $1 (fallback)"
@@ -274,6 +285,11 @@ fail_closed() {
             log "the lock screen crashed and no locker could take over; $LOCK_CONF sets failsafe=$FAILSAFE, so the session stays up, locked, with nothing to unlock it"
             timeout 5 notify-send -u critical -a hypr-de "Lock screen crashed" \
                 "The session is still locked but nothing can unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover." >/dev/null 2>&1 || true
+            ;;
+        warn:2|none:2)
+            log "no locker could take over and hyprctl gives no answer, so the session may be locked with nothing to unlock it, or unlocked; $LOCK_CONF sets failsafe=$FAILSAFE, so the session stays up"
+            timeout 5 notify-send -u critical -a hypr-de "Screen lock failed" \
+                "No screen locker could start and the compositor does not answer. The session may be unlocked, or locked with nothing to unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover." >/dev/null 2>&1 || true
             ;;
         warn:*|none:*)
             log "no locker succeeded; $LOCK_CONF sets failsafe=$FAILSAFE, so the session stays up and UNLOCKED. Outputs are kept lit so it cannot pass for a locked screen."
@@ -362,14 +378,31 @@ recover_crashed_lock() {
         log "another lock attempt restored the lock meanwhile"
         return 0
     fi
-    compositor_locked
-    case $? in
-        0) log "the compositor is locked but no locker is alive: the lock screen crashed" ;;
+    compositor=${1:-}
+    if [ -z "$compositor" ]; then
+        compositor_locked
+        compositor=$?
+    fi
+    case $compositor in
+        0)
+            log "the compositor is locked but no locker is alive: the lock screen crashed"
+            crashed_at_entry=1
+            ;;
         1) return 2 ;;
-        *) log "no locker is alive and the compositor gives no answer; recovering as if the lock screen crashed" ;;
+        *)
+            log "no locker is alive and the compositor gives no answer; recovering as if the lock screen crashed"
+            crashed_at_entry=2
+            ;;
     esac
-    crashed_at_entry=1
     if restore_off; then
+        if [ "$crashed_at_entry" = 2 ]; then
+            compositor_locked
+            case $? in
+                0) crashed_at_entry=1 ;;
+                1) return 2 ;;
+                *) ;;
+            esac
+        fi
         log "misc:allow_session_lock_restore is off in the Hyprland config, so no locker can take over the crashed lock screen"
         fail_closed
         return 1
@@ -410,12 +443,13 @@ start_watcher() {
         return 0
     fi
     (
+        journal_ok && log_to_journal=1
         setsid systemd-run --user --scope --quiet --collect -- "$0" --watch </dev/null >/dev/null 2>&1
         scoped=$?
         [ "$scoped" -ge 1 ] && [ "$scoped" -le 125 ] || exit 0
         log "systemd-run could not start the lock watcher in a scope (exit $scoped); starting it as a plain process in this caller's cgroup"
         exec setsid "$0" --watch </dev/null >/dev/null 2>&1
-    ) </dev/null >/dev/null 8>&- 9>&- &
+    ) </dev/null >/dev/null 2>/dev/null 8>&- 9>&- &
 }
 
 watch_lockers() {
@@ -428,13 +462,13 @@ watch_lockers() {
     flock -w 5 8 || exit 0
     while :; do
         live_lockers
-        for pid in $lockers; do
-            if [ "$pid" = '?' ]; then
-                sleep "$WATCH_INTERVAL"
-                continue
-            fi
-            while [ -d "/proc/$pid" ] && ! zombie "$pid"; do sleep "$WATCH_INTERVAL"; done
-        done
+        if [ "$lockers" = '?' ]; then
+            sleep "$WATCH_INTERVAL"
+        else
+            for pid in $lockers; do
+                while [ -d "/proc/$pid" ] && ! zombie "$pid"; do sleep "$WATCH_INTERVAL"; done
+            done
+        fi
         locker_alive && continue
         crashed_at_entry=0
         serialised recover_crashed_lock
@@ -444,11 +478,50 @@ watch_lockers() {
 
 # The listener runs this once it has killed a lock request that outlived its deadline. A live locker
 # on a compositor that is locked, or gives no answer, is the lock; anything else gets the failsafe.
+relaunched_instance() {
+    relaunched=
+    own_uid=$(id -u)
+    for instance_lock in "$runtime_dir"/hypr/*/hyprland.lock; do
+        [ -f "$instance_lock" ] || continue
+        candidate=${instance_lock%/hyprland.lock}
+        candidate=${candidate##*/}
+        [ "$candidate" != "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || continue
+        candidate_pid=$(sed -n 1p "$instance_lock" 2>/dev/null)
+        candidate_display=$(sed -n 2p "$instance_lock" 2>/dev/null)
+        case $candidate_pid in ''|*[!0-9]*) continue ;; *) ;; esac
+        if [ ! -d "/proc/$candidate_pid" ] || [ "$candidate_display" != "${WAYLAND_DISPLAY:-}" ]; then
+            continue
+        fi
+        candidate_uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "/proc/$candidate_pid/status" 2>/dev/null) || continue
+        [ "$candidate_uid" = "$own_uid" ] || continue
+        candidate_comm=$(cat "/proc/$candidate_pid/comm" 2>/dev/null) || continue
+        [ "$candidate_comm" = Hyprland ] || continue
+        [ -S "$runtime_dir/hypr/$candidate/.socket.sock" ] || continue
+        [ -z "$relaunched" ] || return 1
+        relaunched=$candidate
+    done
+    [ -n "$relaunched" ]
+}
+
 deadline_failsafe() {
     compositor_locked
     compositor=$?
-    [ "$compositor" -ne 1 ] && locker_alive && return 0
+    if [ "$instance_gone" = 1 ] && relaunched_instance; then
+        log "Hyprland runs again on $WAYLAND_DISPLAY as instance $relaunched; asking it instead"
+        HYPRLAND_INSTANCE_SIGNATURE=$relaunched
+        compositor_locked
+        compositor=$?
+        [ "$compositor" -eq 0 ] && locker_alive && return 0
+    elif [ "$compositor" -ne 1 ]; then
+        live_lockers
+        if [ "$compositor" -eq 2 ] && [ "$lockers" = '?' ]; then
+            log "neither hyprctl nor pgrep can tell whether the session is locked, so no locker counts as the lock"
+        elif [ -n "$lockers" ]; then
+            return 0
+        fi
+    fi
     [ "$compositor" -eq 0 ] && crashed_at_entry=1
+    [ "$compositor" -eq 2 ] && crashed_at_entry=2
     log "a lock request did not finish within the lock listener's deadline and no locker holds the lock"
     fail_closed
     return 1
@@ -505,11 +578,16 @@ compositor=$?
 status=2
 if [ "$compositor" -ne 1 ]; then
     if locker_alive; then
-        log "a locker is alive; not starting another"
+        if [ "$compositor" -eq 2 ] && only_vigil_lock; then
+            log "hyprctl gives no answer and only vigil-lock is alive; asking it to lock, which joins a lock it already holds"
+            lock "$LOCK_TIMEOUT" --wait --no-warn --grace 0 || log "vigil-lock exited $status; the live vigil-lock stays the lock"
+        else
+            log "a locker is alive; not starting another"
+        fi
         start_watcher
         exit 0
     fi
-    serialised recover_crashed_lock
+    serialised recover_crashed_lock "$compositor"
     status=$?
 fi
 if [ "$status" -eq 2 ]; then

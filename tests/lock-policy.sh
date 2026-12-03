@@ -430,7 +430,14 @@ loginctl:terminate-session 7'
         cat "$LOCK_POLICY_LOG" >&2; exit 1; }
     stop_holders
     rm -rf "$lockfile" "$work/hypr-de-lock.lock"
-    echo "under $lock_shell an unopenable lock file or marker still reaches the fallbacks, the failsafe and the respawn"
+    mkdir "$work/hypr-de-lock-watch-$display.lock"
+    : > "$work/stderr"
+    run_lock --watch
+    assert_status 0
+    grep -q "cannot open $work/hypr-de-lock-watch-$display.lock" "$work/stderr" || {
+        echo "$lock_shell: an unopenable watcher lock file must be logged, not end the watcher" >&2; cat "$work/stderr" >&2; exit 1; }
+    rmdir "$work/hypr-de-lock-watch-$display.lock"
+    echo "under $lock_shell an unopenable lock file or marker still reaches the fallbacks, the failsafe and the respawn, and the watcher says why it stops"
 done
 lock_shell=
 
@@ -723,20 +730,83 @@ start_holder "$display"
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
 assert_status 0
+assert_log 'vigil-lock:--wait --no-warn --grace 0'
+: > "$pgrep_fail"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
+assert_status 0
 assert_log ''
+rm -f "$pgrep_fail"
 stop_holders
 mkdir "$lockfile"
 rm -f "$marker" "$respawns"
 : > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
 LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 assert_log 'vigil-lock:--wait --no-warn --grace 0
 logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+asked=$(grep -c 'hyprctl locked gave no answer' "$work/stderr" || true)
+[ "$asked" = 1 ] || {
+    echo "a first lock with no answer from hyprctl asked it more than once before starting a locker:" >&2
+    cat "$work/stderr" >&2; exit 1; }
 stop_holders
 rm -rf "$lockfile" "$slow"
 mk_lock
-echo "with no answer from hyprctl a live locker means locked, and no locker means a respawn with no grace"
+echo "with no answer from hyprctl a live vigil-lock is asked to lock again, another live locker means locked, and no locker means one respawn with no grace after one round of asking"
+
+mk_lock '' terminate '' 1
+rm -rf "$lockfile" "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+piped=0
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 \
+    env -u XDG_SESSION_ID WAYLAND_DISPLAY="$display" "$work/lock-cmd.sh" 2>&1 >/dev/null \
+    | timeout 20 cat >/dev/null || piped=$?
+i=0
+until "$real_pgrep" -f "$work/lock-cmd.sh --watch" >/dev/null || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+"$real_pgrep" -f "$work/lock-cmd.sh --watch" >/dev/null || { echo "the stderr case started no watcher for its locker" >&2; exit 1; }
+[ "$piped" -ne 124 ] || {
+    echo "the lock watcher's launcher kept the caller's stderr open for as long as the watcher ran" >&2; exit 1; }
+rm -rf "$lockfile"
+stop_holders
+stop_watchers
+mk_lock
+echo "the lock watcher's launcher lets go of the caller's stderr"
+
+mkdir -p "$work/glob"
+: > "$work/glob/1"
+: > "$pgrep_fail"
+(cd "$work/glob" && LOCK_POLICY_PGREP_FAIL=$pgrep_fail run_lock --watch) &
+glob_watcher=$!
+sleep 2
+rm -f "$pgrep_fail"
+i=0
+while kill -0 "$glob_watcher" 2>/dev/null && [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+if kill -0 "$glob_watcher" 2>/dev/null; then
+    stop_watchers
+    echo "a watcher whose pgrep could not tell read its marker as a file name and never looked again" >&2; exit 1
+fi
+rm -rf "$work/glob"
+echo "a watcher whose pgrep cannot tell never globs its marker against the working directory"
+
+mk_lock '' warn '' 0 2
+stalls="$work/hyprctl-stalls"
+printf 'stall\nstall\nstall\n' > "$stalls"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+grep -q 'allow_session_lock_restore is off' "$work/stderr" && {
+    echo "with restore off a stale no-answer reached the failsafe, though hyprctl answered unlocked when asked again" >&2
+    cat "$work/stderr" >&2; exit 1; }
+rm -f "$stalls" "$marker"
+mk_lock
+echo "with restore off, a first lock whose hyprctl stalled asks again before the failsafe and locks the unlocked session"
 
 start_holder wayland-other
 rm -f "$marker" "$respawns"
@@ -971,13 +1041,110 @@ stop_holders
 LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
 assert_status 1
 assert_log 'notify-send:-u critical -a hypr-de Lock screen crashed The session is still locked but nothing can unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
+mk_lock '' warn '' 0 2
+: > "$slow"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_HYPRCTL_SLOW=$slow run_lock --failsafe
+assert_status 1
+assert_log 'notify-send:-u critical -a hypr-de Screen lock failed No screen locker could start and the compositor does not answer. The session may be unlocked, or locked with nothing to unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
+rm -f "$slow"
+: > "$slow"
+: > "$pgrep_fail"
+start_holder "$display"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$slow run_lock --failsafe
+assert_status 1
+assert_log 'notify-send:-u critical -a hypr-de Screen lock failed No screen locker could start and the compositor does not answer. The session may be unlocked, or locked with nothing to unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
+grep -q 'neither hyprctl nor pgrep can tell whether the session is locked' "$work/stderr" || {
+    echo "the failsafe ran without saying that neither hyprctl nor pgrep could tell" >&2; cat "$work/stderr" >&2; exit 1; }
+rm -f "$slow"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
+assert_status 0
+assert_log ''
+rm -f "$pgrep_fail"
+stop_holders
 mk_lock
 : > "$LOCK_POLICY_LOG"
 run_lock --failsafe
 assert_status 1
 assert_log 'loginctl:terminate-session 7'
+: > "$gone"
+start_holder "$display"
+: > "$LOCK_POLICY_LOG"
 rm -f "$marker"
-echo "the deadline failsafe leaves a held lock alone and otherwise runs the configured failsafe, starting no locker"
+HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone run_lock --failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+fake_hyprland() {
+    mkdir -p "$work/hypr/$1"
+    python3 -I -c '
+import ctypes, socket, sys, time
+ctypes.CDLL(None).prctl(15, sys.argv[2].encode(), 0, 0, 0)
+if sys.argv[3] == "socket":
+    socket.socket(socket.AF_UNIX).bind(sys.argv[1] + "/.socket.sock")
+time.sleep(300)
+' "$work/hypr/$1" "$2" "$3" &
+    fake_pid=$!
+    echo "$fake_pid" >> "$work/fake-hyprlands"
+    printf '%s\n%s\n' "$fake_pid" "$display" > "$work/hypr/$1/hyprland.lock"
+    i=0
+    until grep -qx "$2" "/proc/$fake_pid/comm" 2>/dev/null || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    if [ "$3" = socket ]; then
+        i=0
+        until [ -S "$work/hypr/$1/.socket.sock" ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    fi
+}
+stop_fake_hyprlands() {
+    while read -r pid; do kill "$pid" 2>/dev/null || true; done < "$work/fake-hyprlands"
+    : > "$work/fake-hyprlands"
+    rm -rf "$work/hypr/relaunched-instance" "$work/hypr/second-instance"
+}
+relaunched_failsafe() {
+    : > "$LOCK_POLICY_LOG"
+    rm -f "$marker"
+    HYPRLAND_INSTANCE_SIGNATURE=stale-instance LOCK_POLICY_HYPRCTL_GONE=$gone LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
+        run_lock --failsafe
+}
+: > "$work/fake-hyprlands"
+
+fake_hyprland relaunched-instance swaylock socket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+stop_fake_hyprlands
+echo "a hyprland.lock that names a live process other than Hyprland does not stand in for a relaunched Hyprland"
+
+fake_hyprland relaunched-instance Hyprland nosocket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+stop_fake_hyprlands
+
+fake_hyprland relaunched-instance Hyprland socket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 0
+assert_log ''
+LOCK_POLICY_COMPOSITOR_LOCKED=false relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+mk_lock '' '' '' 0 2
+: > "$slow"
+LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+rm -f "$slow"
+mk_lock
+fake_hyprland second-instance Hyprland socket
+LOCK_POLICY_COMPOSITOR_LOCKED=true relaunched_failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+stop_fake_hyprlands
+stop_holders
+rm -f "$gone"
+rm -f "$marker"
+echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland instance unless the one Hyprland relaunched on this display, socket and all, answers locked, says when it cannot tell whether the session is locked, does not take a pgrep that cannot tell for a live locker when hyprctl gives no answer, and otherwise runs the configured failsafe, starting no locker"
 
 mk_libexec session-locked.sh
 mk_libexec dpms-off-if-locked.sh
