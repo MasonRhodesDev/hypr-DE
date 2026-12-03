@@ -166,8 +166,9 @@ notification says so, and its failsafe runs unless a locker holds the lock.
 If Hyprland was relaunched on the same display, so the session's instance
 signature is stale, the failsafe asks the new instance, which must be the
 only running Hyprland on this display and must have its socket. A live locker
-counts only when that instance answers locked. The next request runs it
-again.
+counts only when that instance answers locked. When `hyprctl locked` gives
+no answer and `pgrep` cannot list the lockers even on a second try, no locker
+counts and the failsafe runs. The next request runs it again.
 
 A session counts as locked only when the compositor holds the lock **and** a
 locker of yours is alive on this display. If `hyprctl locked` gives no answer
@@ -175,7 +176,10 @@ in three tries, that never reads as unlocked: a live locker counts as the lock,
 and with none the run recovers as on a crashed lock screen. So a compositor
 that stalls just as you unlock can lock the session again. When the live
 locker is vigil-lock, the request still runs vigil-lock, which joins a lock it
-already holds. Two requests at once are safe:
+already holds. When `pgrep` cannot list the lockers either, even on a second
+try with 5 s, a request recovers the same way, so a stalled machine never
+leaves a lock request undone. The cost is that a lock held by a locker that
+vigil-lock cannot take over then reaches the failsafe. Two requests at once are safe:
 vigil-lock joins a lock that is already starting, and only one `lock-cmd.sh`
 at a time may fall back (a lock file in `$XDG_RUNTIME_DIR`), so a second run
 finds the first one's locker and stops there instead of reaching the failsafe.
@@ -240,7 +244,8 @@ lock-dead screen may hide that notification. When `hyprctl locked` gave no
 answer, it posts "Screen lock failed", which says the session may be locked or
 unlocked. A fallback locker must
 daemonize once it holds the lock (`swaylock -f`, `gtklock -d`) or end in `&`;
-`lock-cmd.sh` never kills a locker.
+`lock-cmd.sh` never kills a locker. One that has not returned after 10 s is
+left running, and the run goes on to the next fallback.
 
 The file must be **owned by root and not writable by anyone else**, or it is
 ignored with a warning. That is deliberate: an environment variable or a
