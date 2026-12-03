@@ -31,7 +31,7 @@ cat >"$work/bin/systemctl" <<'EOF'
 echo "systemctl $*" >>"$CASE/calls"
 case "$*" in
     "--user show-environment") cat "$CASE/env" ;;
-    "--user is-failed --quiet "*) exit 1 ;;
+    "--user is-failed --quiet "*) for unit; do :; done; [ -e "$CASE/failed/$unit" ]; exit ;;
 esac
 EOF
 cat >"$work/bin/dbus-update-activation-environment" <<'EOF'
@@ -115,5 +115,95 @@ echo "== a live WAYLAND_DISPLAY is left alone"
 run live WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=sig XDG_CURRENT_DESKTOP=Hyprland
 check "$(cat "$work/live/rc"):$(writes live | wc -l)" "0:0" "the guard exits 0 and writes nothing" \
     "the guard changed a healthy session"
+
+echo
+echo "== a failed portal is reset and started again"
+mkdir -p "$work/portal/failed"
+: >"$work/portal/failed/xdg-desktop-portal.service"
+run portal WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=sig XDG_CURRENT_DESKTOP=Hyprland
+got=$(writes portal | paste -sd'|' -)
+check "$got" \
+    "systemctl --user reset-failed xdg-desktop-portal.service|systemctl --user start xdg-desktop-portal.service" \
+    "xdg-desktop-portal is reset-failed, then started" "the guard left a failed xdg-desktop-portal down"
+
+mkdir -p "$work/xdph/failed"
+: >"$work/xdph/failed/xdg-desktop-portal-hyprland.service"
+run xdph WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=sig XDG_CURRENT_DESKTOP=Hyprland
+got=$(writes xdph | paste -sd'|' -)
+check "$got" \
+    "systemctl --user reset-failed xdg-desktop-portal-hyprland.service|systemctl --user start xdg-desktop-portal-hyprland.service|systemctl --user try-restart xdg-desktop-portal.service" \
+    "xdph is reset-failed, started, and the portal frontend picks it up" "the guard left a failed xdph down"
+
+echo
+echo "== a portal failure, not a timer, runs the guard"
+units="$root/dist/systemd/user"
+for unit in xdg-desktop-portal-hyprland.service xdg-desktop-portal.service; do
+    if grep -qx 'OnFailure=wayland-env-guard-on-failure@%N.service' "$units/$unit.d"/*.conf 2>/dev/null; then
+        ok "$unit runs its own rate-limited repair when it fails"
+    else
+        bad "$unit has no OnFailure=wayland-env-guard-on-failure@%N.service drop-in"
+    fi
+done
+verify_portal() {
+    local d="$work/units-$1"
+    mkdir -p "$d/$1.d" "$work/runtime-$1"
+    printf '[Unit]\nDescription=stand-in for %s\n\n[Service]\nExecStart=/bin/true\n' "$1" >"$d/$1"
+    cp "$units/$1.d/on-failure.conf" "$d/$1.d/"
+    sed "s|@LIBEXECDIR@|$root/dist/libexec|g" "$units/wayland-env-guard-on-failure@.service" \
+        >"$d/wayland-env-guard-on-failure@.service"
+    env -i PATH=/usr/bin:/bin HOME="$work" XDG_RUNTIME_DIR="$work/runtime-$1" SYSTEMD_UNIT_PATH="$d:" \
+        systemd-analyze --user verify --man=no "$d/$1" 2>&1
+}
+for unit in xdg-desktop-portal-hyprland.service xdg-desktop-portal.service; do
+    out=$(verify_portal "$unit")
+    check "$?:$out" "0:" "systemd loads $unit's drop-in and its own handler instance" \
+        "systemd-analyze verify rejected $unit's OnFailure= handler"
+done
+handler="$units/wayland-env-guard-on-failure@.service"
+if grep -qx 'StartLimitIntervalSec=10min' "$handler" && grep -qx 'StartLimitBurst=3' "$handler"; then
+    ok "a crash-looping portal gets at most three repairs in ten minutes"
+else
+    bad "the OnFailure= handler has no start limit, so a crash-looping portal is restarted forever"
+fi
+handler_exec=$(grep '^ExecStart=' "$handler")
+guard_exec=$(grep '^ExecStart=' "$units/wayland-env-guard.service")
+check "$handler_exec" "$guard_exec" "the OnFailure= handler runs the same guard" "the OnFailure= handler runs something else"
+if grep -q '^StartLimit' "$units/wayland-env-guard.service"; then
+    bad "wayland-env-guard.service is throttled, so a portal crash loop could block the .path repairs"
+else
+    ok "the .path trigger's guard keeps its own start limit, apart from portal failures"
+fi
+if [[ -e "$root/dist/systemd/user/wayland-env-guard.timer" ]]; then
+    bad "wayland-env-guard.timer still ships; the repair hangs off OnFailure="
+else
+    ok "no timer polls the portal stack"
+fi
+
+echo
+echo "== check-units.sh reads an OnFailure= on a last line with no newline"
+cp -r "$root/dist" "$work/dist"
+if "$root/packaging/check-units.sh" "$work/dist" >"$work/units.out" 2>&1; then
+    ok "the shipped units pass"
+else
+    bad "the shipped units fail check-units.sh"
+    cat "$work/units.out"
+fi
+printf '[Unit]\nOnFailure=no-such-handler.service' >"$work/dist/systemd/user/xdg-desktop-portal.service.d/on-failure.conf"
+if "$root/packaging/check-units.sh" "$work/dist" >"$work/units.out" 2>&1; then
+    bad "check-units.sh missed an OnFailure= with no trailing newline"
+elif grep -q 'OnFailure=no-such-handler.service names a unit this package does not ship' "$work/units.out"; then
+    ok "an unshipped OnFailure= target on the last line fails check-units.sh"
+else
+    bad "check-units.sh failed for another reason"
+    cat "$work/units.out"
+fi
+printf '[Service]\nExecStartPre=relative-cmd' >"$work/dist/systemd/user/xdg-desktop-portal.service.d/no-newline.conf"
+"$root/packaging/check-units.sh" "$work/dist" >"$work/units.out" 2>&1
+if grep -q 'Exec line does not start with an absolute path (ExecStartPre=relative-cmd)' "$work/units.out"; then
+    ok "a relative Exec line on the last line with no newline fails check-units.sh"
+else
+    bad "check-units.sh missed a relative Exec line with no trailing newline"
+    cat "$work/units.out"
+fi
 
 exit "$fail"

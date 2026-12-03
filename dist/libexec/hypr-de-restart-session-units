@@ -2,7 +2,7 @@
 set -uo pipefail
 
 UNITS=(hypridle.service)
-RETIRED=(waybar-watchdog.timer)
+RETIRED=(waybar-watchdog.timer wayland-env-guard.timer)
 
 run_as() {
     local envs=(XDG_RUNTIME_DIR="$2" DBUS_SESSION_BUS_ADDRESS="unix:path=$2/bus")

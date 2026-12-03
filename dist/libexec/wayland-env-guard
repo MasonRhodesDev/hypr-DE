@@ -33,8 +33,15 @@ heal_portals() {
         fix=1
     fi
 
-    if [ "$fix" = 1 ]; then
+    if systemctl --user is-failed --quiet xdg-desktop-portal.service; then
+        systemctl --user reset-failed xdg-desktop-portal.service 2>/dev/null
+        systemctl --user start xdg-desktop-portal.service 2>/dev/null
+        fix=1
+    elif [[ "$fix" = 1 ]]; then
         systemctl --user try-restart xdg-desktop-portal.service 2>/dev/null
+    fi
+
+    if [ "$fix" = 1 ]; then
         echo "wayland-env-guard: healed portal stack"
     fi
 }
