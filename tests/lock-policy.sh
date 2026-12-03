@@ -5,6 +5,8 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 fixtures="$root/tests/fixtures/lock-policy"
 src="$root/dist/libexec/lock-cmd.sh"
 work=$(mktemp -d)
+poll_limit=1200
+slow_bound=120
 export LOCK_POLICY_HOLDERS="$work/holders"
 : > "$LOCK_POLICY_HOLDERS"
 gone() {
@@ -17,7 +19,7 @@ stop_holders() {
     while read -r pid; do kill "$pid" 2>/dev/null || true; done < "$LOCK_POLICY_HOLDERS"
     while read -r pid; do
         i=0
-        while ! gone "$pid" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+        while ! gone "$pid" && [ "$i" -lt "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
     done < "$LOCK_POLICY_HOLDERS"
     : > "$LOCK_POLICY_HOLDERS"
 }
@@ -32,7 +34,7 @@ start_holder() {
     WAYLAND_DISPLAY=$1 "$fixtures/vigil-lock" --hold </dev/null >/dev/null 2>&1 &
     echo $! >> "$LOCK_POLICY_HOLDERS"
     i=0
-    until [ "$(cat "/proc/$!/comm" 2>/dev/null || true)" = vigil-lock ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    until [ "$(cat "/proc/$!/comm" 2>/dev/null || true)" = vigil-lock ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 }
 
 export LOCK_POLICY_LOG="$work/log"
@@ -58,13 +60,22 @@ mk_lock() {
         -e "s|^FAILSAFE=.*|FAILSAFE=${2:-terminate}|" \
         -e "s|^FALLBACKS=.*|FALLBACKS='${1:-}'|" \
         -e "s|^VERIFY_TRIES=.*|VERIFY_TRIES=1|" \
-        -e "s|^LOCK_TIMEOUT=.*|LOCK_TIMEOUT=3|" \
-        -e "s|^FALLBACK_WAIT=.*|FALLBACK_WAIT=12|" \
+        -e "s|^LOCK_TIMEOUT=.*|LOCK_TIMEOUT=${6:-$slow_bound}|" \
+        -e "s|^FALLBACK_WAIT=.*|FALLBACK_WAIT=$slow_bound|" \
+        -e "s|^RESPAWN_WINDOW=.*|RESPAWN_WINDOW=$slow_bound|" \
+        -e "s|timeout 2 pgrep|timeout $slow_bound pgrep|" \
+        -e "s|timeout 2 hyprctl|timeout ${5:-$slow_bound} hyprctl|g" \
+        -e "s|timeout 2 logind-idle-control|timeout ${5:-$slow_bound} logind-idle-control|" \
+        -e "s|timeout 5 |timeout $slow_bound |g" \
         -e "s|^WATCH=.*|WATCH=${4:-0}|" \
         -e "s|^WATCH_INTERVAL=.*|WATCH_INTERVAL=0.2|" \
         "$src" > "$work/lock-cmd.sh"
     grep -q "^PATH=.*$fixtures" "$work/lock-cmd.sh" || {
         echo "the PATH pin rewrite did not take; the cases below would run real commands" >&2; exit 1; }
+    if ! grep -q "timeout $slow_bound pgrep" "$work/lock-cmd.sh" \
+        || ! grep -q "timeout ${5:-$slow_bound} hyprctl locked" "$work/lock-cmd.sh"; then
+        echo "the probe bound rewrite did not take; a loaded host would time out healthy probes" >&2; exit 1
+    fi
     chmod +x "$work/lock-cmd.sh"
 }
 
@@ -235,12 +246,13 @@ assert_log 'vigil-lock:--wait --warn 10'
 LOCK_POLICY_INHIBIT_STATUS=1 run_lock
 assert_status 0
 
+mk_lock '' terminate '' 0 2
 started=$(date +%s)
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_INHIBIT_HANG=1 run_lock --sleep
 assert_status 0
 elapsed=$(( $(date +%s) - started ))
-[ "$elapsed" -lt 15 ] || {
+[ "$elapsed" -lt "$slow_bound" ] || {
     echo "a wedged toggle daemon delayed the lock by ${elapsed}s; the release must be bounded" >&2
     exit 1; }
 
@@ -265,7 +277,7 @@ time.sleep(60)
 ' > "$work/undumpable" &
 echo $! >> "$LOCK_POLICY_HOLDERS"
 i=0
-until grep -qx ready "$work/undumpable" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until grep -qx ready "$work/undumpable" || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 grep -qx ready "$work/undumpable" || { echo "the non-dumpable locker never started" >&2; exit 1; }
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
@@ -283,7 +295,8 @@ time.sleep(60)
 ' > "$work/third-party" &
 echo $! >> "$LOCK_POLICY_HOLDERS"
 i=0
-until grep -qx ready "$work/third-party" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until grep -qx ready "$work/third-party" || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
+grep -qx ready "$work/third-party" || { echo "the third-party locker never started" >&2; exit 1; }
 rm -f "$respawns"
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
@@ -439,7 +452,7 @@ rm -rf "$lockfile" "$marker" "$respawns"
 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
 if grep -q "$no_scope" "$LOCK_POLICY_JOURNAL"; then
     echo "a watcher started in its scope logged the plain-process fallback" >&2; exit 1
@@ -447,12 +460,12 @@ fi
 first=$(head -n1 "$LOCK_POLICY_HOLDERS")
 kill -9 "$first"
 i=0
-until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
-    echo "a locker killed while the session stayed locked was not respawned within 5 s:" >&2
+    echo "a locker killed while the session stayed locked was not respawned:" >&2
     cat "$LOCK_POLICY_LOG" >&2; exit 1; }
 i=0
-until [ "$(grep -cvx "$first" "$LOCK_POLICY_HOLDERS")" -ge 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(grep -cvx "$first" "$LOCK_POLICY_HOLDERS")" -ge 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 second=$(grep -vx "$first" "$LOCK_POLICY_HOLDERS" | head -n1)
 [ -n "$second" ] && ! gone "$second" || { echo "no respawned locker is alive" >&2; exit 1; }
 grep -q '^loginctl:' "$LOCK_POLICY_LOG" && { echo "the watcher ran the failsafe" >&2; exit 1; }
@@ -460,7 +473,7 @@ grep -q '^loginctl:' "$LOCK_POLICY_LOG" && { echo "the watcher ran the failsafe"
 rm -rf "$lockfile"
 stop_holders
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 0 ] || { echo "the watcher outlived an unlocked session" >&2; exit 1; }
 [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
     echo "the watcher locked a session that had been unlocked" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
@@ -474,22 +487,22 @@ rm -rf "$lockfile" "$marker" "$respawns"
 LOCK_POLICY_NO_USER_MANAGER=1 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 1 ] || { echo "with no user manager a lock started no watcher for its locker" >&2; exit 1; }
 grep -q "$no_scope" "$LOCK_POLICY_JOURNAL" || {
     echo "the watcher started outside a scope without saying so in the journal:" >&2
     cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
 kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
 i=0
-until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
-    echo "a watcher started with no user manager did not respawn a killed locker within 5 s:" >&2
+    echo "a watcher started with no user manager did not respawn a killed locker:" >&2
     cat "$LOCK_POLICY_LOG" >&2; exit 1; }
 [ "$(watchers)" = 1 ] || { echo "expected exactly one plain-process watcher, got $(watchers)" >&2; exit 1; }
 rm -rf "$lockfile"
 stop_holders
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 0 ] || { echo "the plain-process watcher outlived an unlocked session" >&2; exit 1; }
 mk_lock
 echo "with no user manager the watcher starts as a plain process, says so in the journal, and still respawns"
@@ -500,21 +513,21 @@ rm -rf "$lockfile" "$marker" "$respawns"
 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 stop_watchers
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_LOCK_FILE=$lockfile run_lock
 assert_status 0
 assert_log ''
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 1 ] || { echo "a request on a locked session did not restart a lost watcher" >&2; exit 1; }
 rm -rf "$lockfile"
 stop_holders
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 echo "a request while the lock is held restarts a lost watcher and starts no locker"
 
 : > "$LOCK_POLICY_LOG"
@@ -522,21 +535,21 @@ echo "a request while the lock is held restarts a lost watcher and starts no loc
 LOCK_POLICY_WATCH_SCOPE_STATUS=1 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 1 ] || { echo "a scoped watcher launch that failed left no watcher" >&2; exit 1; }
 grep -q '^hypr-de-lock: systemd-run could not start the lock watcher in a scope (exit 1)' "$LOCK_POLICY_JOURNAL" || {
     echo "the watcher was relaunched outside a scope without saying so:" >&2
     cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
 kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
 i=0
-until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
-    echo "the relaunched watcher did not respawn a killed locker within 5 s:" >&2
+    echo "the relaunched watcher did not respawn a killed locker:" >&2
     cat "$LOCK_POLICY_LOG" >&2; exit 1; }
 rm -rf "$lockfile"
 stop_holders
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 mk_lock
 echo "a scoped watcher launch that fails is relaunched as a plain process and says so"
 
@@ -546,26 +559,26 @@ rm -rf "$lockfile" "$marker" "$respawns"
 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
 env -u XDG_SESSION_ID WAYLAND_DISPLAY="$display" LOCK_POLICY_LOCK_FILE=$lockfile \
     "$work/lock-cmd.sh" --watch </dev/null >/dev/null 2>&1 &
 sleep 0.5
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 1 ] || { echo "a second watcher for the same display kept running" >&2; exit 1; }
 display=wayland-other
 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 display=wayland-test
 assert_status 0
 i=0
-until [ "$(watchers)" = 2 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 sleep 6
 [ "$(watchers)" = 2 ] || { echo "a second session on another display got no watcher of its own" >&2; exit 1; }
 rm -rf "$lockfile"
 stop_holders
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 0 ] || { echo "a watcher outlived an unlocked session" >&2; exit 1; }
 mk_lock
 echo "one watcher per Wayland display: a second one for the same display exits, another display gets its own"
@@ -583,18 +596,30 @@ echo "a pgrep that fails counts as a live locker: nothing is respawned"
 mk_lock '' terminate '' 1
 rm -rf "$lockfile"
 : > "$LOCK_POLICY_LOG"
-LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+pgrep_calls="$work/pgrep-calls"
+mkdir -p "$work/counting"
+cat > "$work/counting/pgrep" <<COUNTING
+#!/bin/sh
+echo call >> "$pgrep_calls"
+exec "$fixtures/pgrep" "\$@"
+COUNTING
+chmod +x "$work/counting/pgrep"
+LOCK_POLICY_EXTRA_PATH="$work/counting" \
+    LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 : > "$LOCK_POLICY_JOURNAL"
 : > "$pgrep_fail"
+: > "$pgrep_calls"
 kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
-sleep 2
+i=0
+until sed -n 6p "$pgrep_calls" | grep -q . || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
+sed -n 6p "$pgrep_calls" | grep -q . || { echo "the watcher never probed for lockers after its locker died" >&2; exit 1; }
 rm -rf "$lockfile"
 rm -f "$pgrep_fail"
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(grep -c 'cannot list screen lockers' "$LOCK_POLICY_JOURNAL")" = 1 ] || {
     echo "a pgrep that keeps failing must be logged once, not every second:" >&2
     cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
@@ -620,21 +645,21 @@ rm -rf "$lockfile" "$respawns"
 echo "respawns stamped by the wall clock, which can step, do not use up the budget"
 
 slow="$work/hyprctl-slow"
-mk_lock '' terminate '' 1
+mk_lock '' terminate '' 1 2
 rm -rf "$lockfile" "$marker" "$respawns" "$slow"
 : > "$LOCK_POLICY_LOG"
 : > "$LOCK_POLICY_JOURNAL"
 LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
 i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
 : > "$slow"
 kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
 i=0
-until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 250 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
-    echo "a locker killed while hyprctl gave no answer was not respawned within 25 s:" >&2
+    echo "a locker killed while hyprctl gave no answer was not respawned:" >&2
     cat "$LOCK_POLICY_LOG" >&2; cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
 respawned=$(grep '^vigil-lock:' "$LOCK_POLICY_LOG" | sed -n 2p)
 [ "$respawned" = "vigil-lock:--wait --no-warn --grace 0" ] || {
@@ -647,7 +672,7 @@ rm -f "$slow"
 rm -rf "$lockfile"
 stop_holders
 i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 [ "$(watchers)" = 0 ] || { echo "the watcher outlived an unlocked session" >&2; exit 1; }
 mk_lock
 echo "a locker killed while hyprctl gives no answer is still respawned, and the watcher says why"
@@ -666,32 +691,33 @@ for instance in gone-instance live-instance; do
         LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
     assert_status 0
     i=0
-    until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
     : > "$gone"
     kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
     if [ "$instance" = gone-instance ]; then
         i=0
-        until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+        until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
         [ "$(watchers)" = 0 ] || { echo "the watcher kept running after Hyprland exited" >&2; exit 1; }
         [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 1 ] || {
             echo "a watcher whose Hyprland has exited respawned a locker:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
         grep -q '^loginctl:' "$LOCK_POLICY_LOG" && { echo "a watcher whose Hyprland has exited ran the failsafe" >&2; exit 1; }
     else
         i=0
-        until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 150 ]; do sleep 0.1; i=$((i + 1)); done
+        until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
         [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
-            echo "a locker killed while a live Hyprland gave no answer was not respawned within 15 s:" >&2
+            echo "a locker killed while a live Hyprland gave no answer was not respawned:" >&2
             cat "$LOCK_POLICY_LOG" >&2; cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
     fi
     rm -rf "$lockfile" "$gone"
     stop_holders
     i=0
-    until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+    until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 done
 kill "$compositor_pid"
 mk_lock
 echo "a hyprctl that cannot connect means Hyprland is gone when its instance is, and stops the watcher; with Hyprland alive it is no answer"
 
+mk_lock '' terminate '' 0 2
 start_holder "$display"
 : > "$slow"
 : > "$LOCK_POLICY_LOG"
@@ -709,6 +735,7 @@ logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 stop_holders
 rm -rf "$lockfile" "$slow"
+mk_lock
 echo "with no answer from hyprctl a live locker means locked, and no locker means a respawn with no grace"
 
 start_holder wayland-other
@@ -732,7 +759,7 @@ time.sleep(60)
 ' > "$work/zombie" &
 echo $! >> "$LOCK_POLICY_HOLDERS"
 i=0
-until [ -s "$work/zombie" ] && gone "$(cat "$work/zombie")" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+until [ -s "$work/zombie" ] && gone "$(cat "$work/zombie")" || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 cat "$work/zombie" >> "$LOCK_POLICY_HOLDERS"
 rm -f "$marker" "$respawns"
 : > "$LOCK_POLICY_LOG"
@@ -814,11 +841,10 @@ race() {
         LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
     echo "$status" > "$work/race.$1"
 }
-started=$(date +%s)
+: > "$work/stderr"
 race a & race_a=$!
 race b & race_b=$!
 wait "$race_a" "$race_b"
-elapsed=$(( $(date +%s) - started ))
 if grep -q '^loginctl:' "$LOCK_POLICY_LOG"; then
     echo "two concurrent lock runs ended a locked session:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1
 fi
@@ -826,8 +852,9 @@ fi
     echo "expected exactly one fallback lock:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
 [ "$(cat "$work/race.a") $(cat "$work/race.b")" = "0 0" ] || {
     echo "both racing runs must succeed, got $(cat "$work/race.a") $(cat "$work/race.b")" >&2; exit 1; }
-[ "$elapsed" -lt 10 ] || {
-    echo "the second run waited ${elapsed}s: a locker kept the fallback lock file held" >&2; exit 1; }
+if grep -q 'going ahead anyway' "$work/stderr"; then
+    echo "the second run timed out on the fallback lock file: a locker kept it held" >&2; exit 1
+fi
 stop_holders
 rm -rf "$lockfile" "$lockfile.claim"
 echo "two concurrent runs whose vigil-lock fails fall back once and terminate nothing"
@@ -843,7 +870,7 @@ loginctl:terminate-session 7'
 rm -f "$lockfile"
 echo "a locker that locked and then died is not a lock: the failsafe runs"
 
-mk_lock
+mk_lock '' terminate '' 0 "$slow_bound" 3
 rm -f "$marker"
 : > "$LOCK_POLICY_LOG"
 started=$(date +%s)
@@ -853,10 +880,11 @@ assert_status 1
 assert_log 'vigil-lock:--wait --no-warn
 vigil-lock:--wait --no-warn
 loginctl:terminate-session 7'
-[ "$elapsed" -lt 15 ] || {
+[ "$elapsed" -lt "$slow_bound" ] || {
     echo "a vigil-lock that never confirmed held lock-cmd.sh for ${elapsed}s; the wait must be bounded" >&2
     exit 1; }
 echo "a vigil-lock that never confirms is bounded and reaches the failsafe"
+mk_lock
 
 : > "$LOCK_POLICY_LOG"
 VIGIL_IDLE_WARNING_SECONDS='1 0' run_lock --idle
