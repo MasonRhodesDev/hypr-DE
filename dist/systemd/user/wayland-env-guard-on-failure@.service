@@ -1,0 +1,8 @@
+[Unit]
+Description=Repair the portal stack after %i fails
+StartLimitIntervalSec=10min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+ExecStart=@LIBEXECDIR@/wayland-env-guard

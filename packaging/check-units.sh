@@ -33,7 +33,7 @@ in_list() { local n="$1"; shift; local x; for x in "$@"; do [ "$x" = "$n" ] && r
 pulled_in() {
     grep -hE '^(Wants|Requires|BindsTo|Upholds|OnFailure|OnSuccess)=' \
         "$UNITDIR"/*.service "$UNITDIR"/*/*.conf 2>/dev/null \
-        | tr ' ' '\n' | sed 's/^[A-Za-z]*=//' | grep -qx "$1"
+        | tr ' ' '\n' | sed -e 's/^[A-Za-z]*=//' -e 's/@.*\./@./' | grep -qx "$1"
 }
 
 for u in "${shipped[@]}"; do
@@ -77,6 +77,19 @@ if [ -f "$TOML" ]; then
         fi
     done
 fi
+
+for f in "$UNITDIR"/*.service "$UNITDIR"/*/*.conf; do
+    [[ -f "$f" ]] || continue
+    while IFS='=' read -r key value || [[ -n "$key" ]]; do
+        [[ "$key" == OnFailure || "$key" == OnSuccess ]] || continue
+        read -ra targets <<< "$value"
+        for target in "${targets[@]}"; do
+            [[ "$target" == *@*.* ]] && target="${target%%@*}@.${target##*.}"
+            in_list "$target" "${shipped[@]}" \
+                || bad "${f#"$UNITDIR"/}: $key=$target names a unit this package does not ship, so the handler never runs."
+        done
+    done < "$f"
+done
 
 for f in "$UNITDIR"/*.service "$UNITDIR"/*.conf "$UNITDIR"/*/*.conf; do
     [ -f "$f" ] || continue
