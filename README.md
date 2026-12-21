@@ -173,7 +173,7 @@ that stalls just as you unlock can lock the session again. Two requests at once 
 vigil-lock joins a lock that is already starting, and only one `lock-cmd.sh`
 at a time may fall back (a lock file in `$XDG_RUNTIME_DIR`), so a second run
 finds the first one's locker and stops there instead of reaching the failsafe.
-vigil-lock's wait is bounded at 10 s (plus the idle warning).
+vigil-lock's wait is bounded at 10 s (plus the idle warning, `idle_warning` below).
 
 Sleep waits for the lock only as long as logind's `InhibitDelayMaxSec`
 (default 5 s, see `logind.conf(5)`); after that the machine suspends anyway
@@ -220,7 +220,10 @@ To keep the session instead, create `/etc/hypr-de/lock.conf`:
 failsafe = warn
 ```
 
-(`fallbacks` and `verify_tries` are settable there too.) A third-party lock
+(`fallbacks` and `verify_tries` are settable there too, and so is
+`idle_warning`: the seconds of cancelable warning before an idle lock, a whole
+number from 0 to 60, default 10. The session's environment does not set it.)
+A third-party lock
 screen (anything but vigil-lock, swaylock, gtklock, hyprlock or waylock) counts
 as a live locker only if `fallbacks` lists it: the first word of each entry is
 matched against process names. Unlisted, it reads as a crashed lock screen and
