@@ -92,4 +92,33 @@ namespace Scene {
     std::expected<SCommand, std::string> parseCommand(std::string_view request);
 
     std::string                          jsonString(std::string_view text);
+
+    enum class eChannel : uint8_t {
+        BUTTON,
+        TOUCH,
+        SWIPE,
+        PINCH,
+        TABLET_TIP,
+        TABLET_BUTTON,
+        TABLET_PROXIMITY,
+    };
+
+    struct SPress {
+        eChannel  channel = eChannel::BUTTON;
+        uintptr_t device  = 0;
+        int64_t   code    = 0;
+
+        auto      operator<=>(const SPress&) const = default;
+    };
+
+    class CPresses {
+      public:
+        bool begin(const SPress& press, bool taken);
+        bool end(const SPress& press);
+        bool held(const SPress& press) const;
+        bool empty() const;
+
+      private:
+        std::set<SPress> m_taken;
+    };
 }

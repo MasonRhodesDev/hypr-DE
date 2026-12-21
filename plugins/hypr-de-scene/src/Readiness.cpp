@@ -221,3 +221,25 @@ std::string Scene::jsonString(std::string_view text) {
     }
     return out + "\"";
 }
+
+bool Scene::CPresses::begin(const SPress& press, bool taken) {
+    const bool PEN    = press.channel == eChannel::TABLET_TIP || press.channel == eChannel::TABLET_BUTTON;
+    const bool HIDDEN = taken || (PEN && held({eChannel::TABLET_PROXIMITY, press.device, 0}));
+    if (HIDDEN)
+        m_taken.insert(press);
+    else
+        m_taken.erase(press);
+    return HIDDEN;
+}
+
+bool Scene::CPresses::end(const SPress& press) {
+    return m_taken.erase(press) > 0;
+}
+
+bool Scene::CPresses::held(const SPress& press) const {
+    return m_taken.contains(press);
+}
+
+bool Scene::CPresses::empty() const {
+    return m_taken.empty();
+}
