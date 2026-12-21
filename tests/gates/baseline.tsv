@@ -1263,3 +1263,4 @@ shell	tests/wallpaper-sync.sh	SC2312	ee57ed433e79d503	2	[ "$(restarts)" = 2 ] &&
 shell	tests/wallpaper-sync.sh	SC2312	f0e8e4c51c65ade2	2	[ "$(lockconf)" = "\$WALLPAPER = $work/share/wallpapers/default.png" ] && ok "conf names the default" || bad "conf: $(lockconf)"
 shell	tests/wallpaper-sync.sh	SC2312	fe4ae4960efe1c9c	2	[ "$(restarts)" = 2 ] && ok "no restart once it shows" || bad "restarts: $(restarts)"
 shell	tests/wallpaper-sync.sh	SC2329	4e87f87eed8f665c	1	cleanup() { [ -f "$work/swaybg.pid" ] && kill "$(cat "$work/swaybg.pid")" 2>/dev/null; rm -rf "$work"; }
+shell	tests/waybar-cffi-path.sh	SC2292	c825131a023e12e6	3	[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
