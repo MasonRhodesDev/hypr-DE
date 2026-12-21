@@ -96,7 +96,7 @@ echo
 echo "== the reload helper only talks to sockets the uid owns"
 helper="$work/reload"
 fixture="$work/run"; mkdir -p "$fixture/1000/hypr/sig"
-sed -e "s|/run/user/\*|$fixture/*|" -e "s|\${sock#/run/user/}|\${sock#$fixture/}|" \
+sed -e "s|/run/user/\*|$fixture/*|" -e "s|\${run#/run/user/}|\${run#$fixture/}|" \
     "$root/dist/libexec/hypr-de-reload-sessions" > "$helper"
 chmod +x "$helper"
 python3 -c "
@@ -118,6 +118,92 @@ else
 fi
 grep -q 'stat -c %u' "$root/dist/libexec/hypr-de-reload-sessions" \
     && ok "ownership is checked before acting" || bad "no ownership check"
+
+if grep -qF "\${run#$fixture/}" "$helper"; then
+    ok "the fixture rewrite took"
+else
+    bad "the fixture rewrite did not take; the reload cases pass vacuously"
+fi
+
+echo
+echo "== the reload helper walks a bounded number of sockets per uid, each under a timeout"
+max=$(sed -n 's/^MAX_SOCKETS=//p' "$root/dist/libexec/hypr-de-reload-sessions")
+rm -rf "$fixture"
+python3 -c '
+import os, socket, sys
+base, count = sys.argv[1], int(sys.argv[2])
+for uid, n in (("1000", count + 1), ("1001", 1)):
+    for i in range(n):
+        d = os.path.join(base, uid, "hypr", "sig%d" % i)
+        os.makedirs(d)
+        socket.socket(socket.AF_UNIX).bind(os.path.join(d, ".socket.sock"))
+' "$fixture" "${max:-0}"
+fbin="$work/fbin"; mkdir -p "$fbin"
+cat > "$fbin/timeout" <<'STUB'
+#!/bin/sh
+printf 'timeout %s\n' "$*" >> "$RELOAD_OUT"
+while [ $# -gt 0 ]; do
+    case "$1" in -k) shift 2 ;; -*|[0-9]*) shift ;; *) break ;; esac
+done
+exec "$@"
+STUB
+cat > "$fbin/runuser" <<'STUB'
+#!/bin/sh
+printf 'runuser %s\n' "$*" >> "$RELOAD_OUT"
+exit 0
+STUB
+cat > "$fbin/stat" <<'STUB'
+#!/bin/sh
+for a in "$@"; do p=$a; done
+p=${p#"$RELOAD_FIXTURE"/}
+echo "${p%%/*}"
+STUB
+cat > "$fbin/id" <<'STUB'
+#!/bin/sh
+for a in "$@"; do u=$a; done
+echo "user$u"
+STUB
+printf '#!/bin/sh\nexit 0\n' > "$fbin/pgrep"
+chmod +x "$fbin"/*
+export RELOAD_OUT="$work/reload.out" RELOAD_FIXTURE="$fixture"
+socks=$(find "$fixture" -type s | wc -l)
+if [[ -n "$max" && "$socks" -eq $((max + 2)) ]]; then
+    ok "the fixture holds $((max + 1)) sockets for one uid and 1 for another"
+else
+    bad "no MAX_SOCKETS cap, or the flood fixture did not build; the cases below pass vacuously"
+fi
+
+: > "$RELOAD_OUT"
+PATH="$fbin:$PATH" bash "$helper" >/dev/null 2>&1
+flooded=$(grep -c "^runuser .*XDG_RUNTIME_DIR=$fixture/1000 " "$RELOAD_OUT")
+other=$(grep -c "^runuser .*XDG_RUNTIME_DIR=$fixture/1001 " "$RELOAD_OUT")
+if [[ "$flooded" -eq 0 ]]; then
+    ok "a uid with more than $max sockets gets no reload at all"
+else
+    bad "a uid with more than $max sockets got $flooded reloads"
+fi
+if [[ "$other" -eq 1 ]]; then
+    ok "a flooded uid does not stop another uid's reload"
+else
+    bad "the other uid got $other reloads, not 1"
+fi
+
+rm -rf "$fixture/1000/hypr/sig0"
+: > "$RELOAD_OUT"
+PATH="$fbin:$PATH" bash "$helper" >/dev/null 2>&1
+flooded=$(grep -c "^runuser .*XDG_RUNTIME_DIR=$fixture/1000 " "$RELOAD_OUT")
+calls=$(grep -c '^runuser ' "$RELOAD_OUT")
+bounded=$(grep -cE '^timeout -k [0-9]+ [0-9]+ runuser ' "$RELOAD_OUT")
+if [[ "$flooded" -eq "$max" ]]; then
+    ok "a uid at the $max-socket cap gets every instance reloaded"
+else
+    bad "a uid at the $max-socket cap got $flooded reloads"
+fi
+if [[ "$calls" -gt 0 && "$bounded" -eq "$calls" ]]; then
+    ok "every reload runs under timeout"
+else
+    bad "$calls reloads ran but only $bounded under timeout"
+fi
 
 echo
 [ "$fail" -eq 0 ] && { echo "privacy and privilege boundaries hold"; exit 0; }

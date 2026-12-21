@@ -1193,6 +1193,36 @@ printf '%s' "$out" | grep -q 'failed state' || {
 printf '%s' "$out" | grep -q 'restarted 1' && {
     echo "a unit that died on restart was counted as a success" >&2; exit 1; }
 
+max=$(sed -n 's/^MAX_SOCKETS=//p' "$restarter")
+[ -n "$max" ] || { echo "the restarter names no MAX_SOCKETS cap" >&2; exit 1; }
+python3 -c '
+import os, socket, sys
+base, count = sys.argv[1], int(sys.argv[2])
+for i in range(count):
+    d = os.path.join(base, "flood%d" % i)
+    os.makedirs(d)
+    socket.socket(socket.AF_UNIX).bind(os.path.join(d, ".socket.sock"))
+' "$rfix/1000/hypr" "$max"
+n=$(find "$rfix/1000/hypr" -type s -printf x)
+[ "${#n}" -eq "$((max + 1))" ] || {
+    echo "the flood fixture holds ${#n} sockets, not $((max + 1)); the cap cases would pass vacuously" >&2
+    exit 1; }
+
+run_restarter FIXTURE_LOCKED=false >/dev/null
+grep -q 'hyprctl locked' "$RESTART_OUT" && {
+    echo "more than $max sockets still ran hyprctl as the user; the walk is unbounded" >&2; exit 1; }
+grep -q 'systemctl try-restart' "$RESTART_OUT" && {
+    echo "more than $max sockets restarted the unit; that must fail closed as locked" >&2; exit 1; }
+
+rm -rf "$rfix/1000/hypr/flood0"
+run_restarter FIXTURE_LOCKED=false >/dev/null
+asked=$(grep -c 'hyprctl locked' "$RESTART_OUT" || true)
+[ "$asked" -eq "$max" ] || {
+    echo "with $max sockets the restarter asked $asked instances, not every one" >&2; exit 1; }
+grep -q 'systemctl try-restart' "$RESTART_OUT" || {
+    echo "a session at the $max-socket cap was not restarted" >&2; exit 1; }
+rm -rf "$rfix"/1000/hypr/flood*
+
 printf '#!/bin/sh\necho 4242\n' > "$rbin/stat"
 run_restarter FIXTURE_LOCKED=false >/dev/null || true
 [ -s "$RESTART_OUT" ] && {
