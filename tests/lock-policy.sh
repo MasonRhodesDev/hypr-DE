@@ -232,17 +232,35 @@ run_lock --idle
 assert_log 'vigil-lock:--wait --warn 10'
 
 : > "$LOCK_POLICY_LOG"
-LOCK_POLICY_INHIBIT_STATUS=1 run_lock
+: > "$work/stderr"
+LOCK_POLICY_INHIBIT_STATUS=1 LOCK_POLICY_INHIBIT_STDERR='Error: Failed to disable idle inhibitor' run_lock
 assert_status 0
+grep -q 'could not release the idle inhibitor (Error: Failed to disable idle inhibitor)' "$work/stderr" || {
+    echo "a failed idle inhibitor release must log the CLI's own error" >&2; cat "$work/stderr" >&2; exit 1; }
+
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_INHIBIT_STATUS=1 LOCK_POLICY_INHIBIT_STDERR='Error: Idle control daemon is not running' run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+if grep -q 'idle inhibitor' "$work/stderr"; then
+    echo "an idle control daemon that is not running must not be reported as a failed release" >&2; exit 1
+fi
+echo "a failed idle inhibitor release logs the CLI's error, and a stopped daemon is skipped silently"
 
 started=$(date +%s)
 : > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
 LOCK_POLICY_INHIBIT_HANG=1 run_lock --sleep
 assert_status 0
 elapsed=$(( $(date +%s) - started ))
 [ "$elapsed" -lt 15 ] || {
     echo "a wedged toggle daemon delayed the lock by ${elapsed}s; the release must be bounded" >&2
     exit 1; }
+grep -q 'could not release the idle inhibitor (no answer within 2s)' "$work/stderr" || {
+    echo "a wedged toggle daemon must be reported as giving no answer" >&2; cat "$work/stderr" >&2; exit 1; }
 
 mk_lock
 start_holder "$display"

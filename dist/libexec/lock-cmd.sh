@@ -41,8 +41,15 @@ log() {
 
 release_idle_inhibitor() {
     command -v logind-idle-control >/dev/null 2>&1 || return 0
-    timeout 2 logind-idle-control disable >/dev/null 2>&1 || \
-        log "could not release the idle inhibitor; the locked screen may stay lit"
+    release_error=$(timeout 2 logind-idle-control disable 2>&1 >/dev/null) && return 0
+    release_status=$?
+    case $release_error in
+        *'daemon is not running'*) return 0 ;;
+        *) ;;
+    esac
+    [ "$release_status" -ne 124 ] || release_error="no answer within 2s"
+    release_error=$(printf '%s' "${release_error:-exit $release_status}" | tr -s '\n' ' ')
+    log "could not release the idle inhibitor ($release_error); the locked screen may stay lit"
     return 0
 }
 

@@ -7,4 +7,5 @@ case "${1:-}" in
 esac
 [ "${LOCK_POLICY_INHIBIT_HANG:-0}" = 1 ] && sleep 30
 printf 'logind-idle-control:%s\n' "$*" >> "$LOCK_POLICY_LOG"
+[ -z "${LOCK_POLICY_INHIBIT_STDERR:-}" ] || printf '%s\n' "${LOCK_POLICY_INHIBIT_STDERR:-}" >&2
 exit "${LOCK_POLICY_INHIBIT_STATUS:-0}"
