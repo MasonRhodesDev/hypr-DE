@@ -22,7 +22,7 @@ arch = ["sni-watcher"]
 units = ["sni-watcher.service"]
 
 [bluetooth]
-reason = "BlueZ daemon (enabled on install) + OBEX; waybar bluetooth module is the indicator (no tray applet); left-click opens Overskride (GTK4/libadwaita pairing/profiles/files); right-click toggles adapter power. PipeWire/WirePlumber own BT audio. Overskride is hosted on [mason] and solaris765/hypr-de-extras (not in extra/Fedora). bt-stale-bond-guard (user service) drops an LE bond the peer no longer holds — the Xbox-controller connect/disconnect storm BlueZ never recovers from on its own — and re-pairs on the peer's sync button; Arch-only until it grows an RPM, so hypr-de-setup treats its unit as optional."
+reason = "BlueZ daemon (enabled on install) + OBEX; waybar bluetooth module is the indicator (no tray applet); left-click opens Overskride (GTK4/libadwaita pairing/profiles/files); right-click toggles adapter power. PipeWire/WirePlumber own BT audio. Overskride is hosted on [mason] and solaris765/hypr-de-extras (not in extra/Fedora). bt-stale-bond-guard is a user service. It removes an LE bond that the peer no longer holds, because BlueZ keeps the stale key and the device then connects and drops in a loop. It pairs the device again when its sync button is pressed. It has no RPM, so only Arch depends on it and hypr-de-setup skips its unit where it is missing."
 fedora = ["bluez", "bluez-obexd", "overskride"]
 arch = ["bluez", "bluez-obex", "bluez-utils", "overskride", "bt-stale-bond-guard"]
 units = ["obex.service", "bt-stale-bond-guard.service"]

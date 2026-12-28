@@ -37,8 +37,6 @@ GAMING_UNITS=(
     steam-clean-shutdown.service
 )
 
-# Required where the package exists, skipped where it does not (Arch-only
-# deps with no RPM yet). Preset like REQUIRED_UNITS when present.
 OPTIONAL_UNITS=(
     bt-stale-bond-guard.service
 )
