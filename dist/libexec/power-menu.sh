@@ -1,14 +1,15 @@
 #!/bin/bash
+if command -v desktop-boot-exit >/dev/null 2>&1; then
+    exit_cmd=desktop-boot-exit
+else
+    exit_cmd=hyprshutdown
+fi
+
 selection=$(printf 'Logout\nReboot\nShutdown\nLock' | fuzzel --dmenu --prompt 'Power: ')
 
 case "$selection" in
-    Logout)   hyprshutdown ;;
-    Reboot)   hyprshutdown -p 'systemctl reboot' ;;
-    Shutdown) hyprshutdown -p 'systemctl poweroff -i' ;;
-    # This entry locks. It was labelled "Suspend", but locking is all it
-    # does: hyprstate owns suspend (lid FSM + lock-before-suspend) and
-    # exposes no CLI or D-Bus method to request one, and calling systemctl
-    # suspend here would bypass its writer. Naming it for what it does beats
-    # a menu entry that quietly means something else.
-    Lock)     loginctl lock-session ;;
+    Logout)   "$exit_cmd" ;;
+    Reboot)   "$exit_cmd" -p 'systemctl reboot' ;;
+    Shutdown) "$exit_cmd" -p 'systemctl poweroff -i' ;;
+    Lock)     @LIBEXECDIR@/lock-cmd.sh ;;
 esac

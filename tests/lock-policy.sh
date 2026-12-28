@@ -1,35 +1,74 @@
 #!/bin/sh
+[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 fixtures="$root/tests/fixtures/lock-policy"
 src="$root/dist/libexec/lock-cmd.sh"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+export LOCK_POLICY_HOLDERS="$work/holders"
+: > "$LOCK_POLICY_HOLDERS"
+gone() {
+    case $(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$1/status" 2>/dev/null) in
+        ''|Z|X) return 0 ;;
+    esac
+    return 1
+}
+stop_holders() {
+    while read -r pid; do kill "$pid" 2>/dev/null || true; done < "$LOCK_POLICY_HOLDERS"
+    while read -r pid; do
+        i=0
+        while ! gone "$pid" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    done < "$LOCK_POLICY_HOLDERS"
+    : > "$LOCK_POLICY_HOLDERS"
+}
+real_pgrep=/usr/bin/pgrep
+[ -x "$real_pgrep" ] || real_pgrep=/bin/pgrep
+stop_watchers() {
+    "${real_pgrep%pgrep}pkill" -f "$work/lock-cmd.sh --watch" 2>/dev/null || true
+}
+trap 'stop_watchers; stop_holders; rm -rf "$work"' EXIT
+display=wayland-test
+start_holder() {
+    WAYLAND_DISPLAY=$1 "$fixtures/vigil-lock" --hold </dev/null >/dev/null 2>&1 &
+    echo $! >> "$LOCK_POLICY_HOLDERS"
+    i=0
+    until [ "$(cat "/proc/$!/comm" 2>/dev/null || true)" = vigil-lock ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+}
 
 export LOCK_POLICY_LOG="$work/log"
+export LOCK_POLICY_JOURNAL="$work/journal"
 export PATH="$fixtures:$PATH"
 export XDG_RUNTIME_DIR="$work"
 marker="$work/hypr-de-lock-failed"
+respawns="$work/hypr-de-lock-respawns"
+restore=$(sed -n 's/^[[:space:]]*allow_session_lock_restore[[:space:]]*=[[:space:]]*\([a-z]*\).*/\1/p' "$root/dist/hypr/main.lua")
+export LOCK_POLICY_RESTORE="${restore:-false}"
+fallback_fixtures="$root/tests/fixtures/lock-policy-fallback"
+three_respawns=$(printf 'vigil-lock:--wait --no-warn --grace 0\n%.0s' 1 2 3 4 5 6)
 lock_conf="$work/lock.conf"
+journal_socket="$work/journal.sock"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$journal_socket"
 
-# Policy is baked into the script (a root-owned /etc file is the only thing
-# that may change it -- see BAR-017), so the suite builds variants by
-# rewriting those constants rather than by setting environment variables.
-# It also keeps the run hermetic: without an explicit fallback list the real
-# hyprlock on the test machine would be found, and would lock the screen.
-mk_lock() {  # mk_lock [fallbacks] [failsafe]
-    sed -e "s|^LOCK_CONF=.*|LOCK_CONF=$lock_conf|" \
+grep -q '^PATH=/usr/local/bin:/usr/bin:/bin; export PATH$' "$src" || {
+    echo "lock-cmd.sh must pin PATH to root-owned directories" >&2; exit 1; }
+mk_lock() {
+    sed -e "s|^PATH=.*|PATH=\${LOCK_POLICY_EXTRA_PATH:+\$LOCK_POLICY_EXTRA_PATH:}$fixtures:/usr/bin:/bin; export PATH|" \
+        -e "s|^LOCK_CONF=.*|LOCK_CONF=$lock_conf|" \
+        -e "s|^JOURNAL_SOCKET=.*|JOURNAL_SOCKET=${3:-$journal_socket}|" \
         -e "s|^FAILSAFE=.*|FAILSAFE=${2:-terminate}|" \
         -e "s|^FALLBACKS=.*|FALLBACKS='${1:-}'|" \
         -e "s|^VERIFY_TRIES=.*|VERIFY_TRIES=1|" \
+        -e "s|^LOCK_TIMEOUT=.*|LOCK_TIMEOUT=3|" \
+        -e "s|^FALLBACK_WAIT=.*|FALLBACK_WAIT=12|" \
+        -e "s|^WATCH=.*|WATCH=${4:-0}|" \
+        -e "s|^WATCH_INTERVAL=.*|WATCH_INTERVAL=0.2|" \
         "$src" > "$work/lock-cmd.sh"
+    grep -q "^PATH=.*$fixtures" "$work/lock-cmd.sh" || {
+        echo "the PATH pin rewrite did not take; the cases below would run real commands" >&2; exit 1; }
     chmod +x "$work/lock-cmd.sh"
 }
 
-# The libexec helpers pin PATH to root-owned directories (BAR-017), so the
-# suite runs copies whose pin is redirected at the fixtures, exactly as
-# mk_lock rewrites lock-cmd.sh's constants.
-mk_libexec() {  # mk_libexec <script>
+mk_libexec() {
     grep -q '^PATH=/usr/local/bin:/usr/bin:/bin; export PATH$' "$root/dist/libexec/$1" || {
         echo "$1 must pin PATH to root-owned directories" >&2; exit 1; }
     sed -e "s|^PATH=.*|PATH=$fixtures:/usr/bin:/bin; export PATH|" \
@@ -37,9 +76,11 @@ mk_libexec() {  # mk_libexec <script>
     chmod +x "$work/$1"
 }
 status=0
+lock_shell=
 run_lock() {
     status=0
-    "$work/lock-cmd.sh" "$@" 2>>"$work/stderr" || status=$?
+    # shellcheck disable=SC2086  # deliberate: lock_shell may carry an option
+    env -u XDG_SESSION_ID WAYLAND_DISPLAY="$display" $lock_shell "$work/lock-cmd.sh" "$@" 2>>"$work/stderr" || status=$?
 }
 assert_log() {
     expected=$1
@@ -62,7 +103,6 @@ assert_marker() {
     fi
 }
 
-# --- routing ---------------------------------------------------------------
 mk_lock
 : > "$LOCK_POLICY_LOG"
 run_lock
@@ -80,10 +120,6 @@ assert_status 0
 assert_log 'vigil-lock:--wait --warn 10'
 assert_marker no
 
-# --- fail-closed escalation (issue #10) ------------------------------------
-
-# The transient scope cannot start: fall back to an unscoped locker rather
-# than returning to hypridle with the session wide open.
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_SCOPE_STATUS=1 run_lock
 assert_status 0
@@ -93,11 +129,10 @@ logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 assert_marker no
 
-# vigil-lock itself is broken: use any other installed locker before giving up.
 mk_lock 'swaylock -f'
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_VIGIL_STATUS=1 \
-    PATH="$root/tests/fixtures/lock-policy-fallback:$PATH" run_lock
+    LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
 assert_status 0
 assert_log 'vigil-lock:--wait --no-warn
 vigil-lock:--wait --no-warn
@@ -106,8 +141,6 @@ logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 assert_marker no
 
-# Nothing can lock: terminate the session instead of handing back an exposed
-# desktop that hypridle is about to blank into looking locked.
 mk_lock
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_VIGIL_STATUS=1 run_lock
@@ -117,24 +150,21 @@ vigil-lock:--wait --no-warn
 loginctl:terminate-session 7'
 assert_marker yes
 
-# ...unless the operator opted out, in which case the session stays up but is
-# marked failed so nothing disguises it as locked.
 mk_lock '' warn
 : > "$LOCK_POLICY_LOG"
 rm -f "$marker"
 LOCK_POLICY_VIGIL_STATUS=1 run_lock
 assert_status 1
 assert_log 'vigil-lock:--wait --no-warn
-vigil-lock:--wait --no-warn'
+vigil-lock:--wait --no-warn
+notify-send:-u critical -a hypr-de Screen NOT locked No screen locker could start. This session is unlocked.'
 assert_marker yes
 
-# A later successful lock clears the marker.
 : > "$LOCK_POLICY_LOG"
 run_lock
 assert_status 0
 assert_marker no
 
-# --- the failsafe is not disableable from the session (BAR-017) ------------
 mk_lock
 : > "$LOCK_POLICY_LOG"
 rm -f "$marker" "$lock_conf"
@@ -145,9 +175,6 @@ assert_log 'vigil-lock:--wait --no-warn
 vigil-lock:--wait --no-warn
 loginctl:terminate-session 7'
 
-# A policy file the session can write is ignored, whoever wrote it. The build
-# may run this suite as root (rpm %check does), and root cannot write a
-# file it does not own -- so hand it to nobody to make the case expressible.
 : > "$LOCK_POLICY_LOG"
 : > "$work/stderr"
 rm -f "$marker"
@@ -170,9 +197,6 @@ else
     echo "skip: cannot create a non-root-owned policy file in this environment"
 fi
 
-# The same file, when root owns it, is honoured -- it is the file's owner
-# that matters, not the caller's, which is the real deployment shape: a
-# root-owned /etc file read by an ordinary user session.
 if [ "$(id -u)" -eq 0 ] || sudo -n true 2>/dev/null; then
     printf '# operator policy\nfailsafe = warn\n' > "$lock_conf"
     if [ "$(id -u)" -eq 0 ]; then chown 0:0 "$lock_conf"; else sudo -n chown 0:0 "$lock_conf"; fi
@@ -184,18 +208,14 @@ if [ "$(id -u)" -eq 0 ] || sudo -n true 2>/dev/null; then
     cp "$work/stderr" "$work/stderr.tail"
     assert_status 1
     assert_log 'vigil-lock:--wait --no-warn
-vigil-lock:--wait --no-warn'
+vigil-lock:--wait --no-warn
+notify-send:-u critical -a hypr-de Screen NOT locked No screen locker could start. This session is unlocked.'
     grep -q "must be owned by root" "$work/stderr.tail" 2>/dev/null && {
         echo "root-owned policy file was still rejected" >&2; exit 1; }
     echo "operator policy honoured when root owns it (spaced syntax parsed)"
 fi
 rm -f "$lock_conf" 2>/dev/null || sudo -n rm -f "$lock_conf"
 
-# --- an intentional lock releases the idle inhibitor ----------------------
-# Locking on purpose says "I am done with this session", so a held idle
-# inhibitor must not then keep the screen lit all night. The idle path is
-# NOT intentional: it fires because the user walked away, and an inhibitor
-# is precisely the signal that they meant the session to stay awake.
 : > "$LOCK_POLICY_LOG"
 run_lock
 assert_log 'vigil-lock:--wait --no-warn
@@ -211,14 +231,10 @@ logind-idle-control:disable'
 run_lock --idle
 assert_log 'vigil-lock:--wait --warn 10'
 
-# A failing or absent inhibitor CLI must never fail the lock.
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_INHIBIT_STATUS=1 run_lock
 assert_status 0
 
-# A wedged toggle daemon must not delay a lock either. hypridle holds its
-# logind sleep inhibitor until before_sleep_cmd returns, so an unbounded
-# release call here postpones the suspend itself.
 started=$(date +%s)
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_INHIBIT_HANG=1 run_lock --sleep
@@ -228,11 +244,713 @@ elapsed=$(( $(date +%s) - started ))
     echo "a wedged toggle daemon delayed the lock by ${elapsed}s; the release must be bounded" >&2
     exit 1; }
 
-# --- the locked-screen listener: compositor truth, never a hint ----------
-# hypridle.conf's input-idle listener ignores inhibitors, so its condition is
-# the only thing keeping it from blanking an unlocked, inhibited session 30 s
-# into a film. It must follow the compositor lock, not logind's LockedHint (a
-# hint can outlive its locker).
+mk_lock
+start_holder "$display"
+for mode in '' --idle --sleep; do
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock $mode
+    assert_status 0
+    assert_log ''
+done
+stop_holders
+echo "a request while a live locker holds the lock starts no second locker"
+
+WAYLAND_DISPLAY=$display python3 -I -c '
+import ctypes, time
+libc = ctypes.CDLL(None)
+libc.prctl(15, b"vigil-lock", 0, 0, 0)
+libc.prctl(4, 0, 0, 0, 0)
+print("ready", flush=True)
+time.sleep(60)
+' > "$work/undumpable" &
+echo $! >> "$LOCK_POLICY_HOLDERS"
+i=0
+until grep -qx ready "$work/undumpable" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+grep -qx ready "$work/undumpable" || { echo "the non-dumpable locker never started" >&2; exit 1; }
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
+assert_status 0
+assert_log ''
+stop_holders
+echo "a live locker whose environment cannot be read still counts as alive"
+
+mk_lock 'qs-lockscreen --lock \&'
+WAYLAND_DISPLAY=$display python3 -I -c '
+import ctypes, time
+ctypes.CDLL(None).prctl(15, b"qs-lockscreen", 0, 0, 0)
+print("ready", flush=True)
+time.sleep(60)
+' > "$work/third-party" &
+echo $! >> "$LOCK_POLICY_HOLDERS"
+i=0
+until grep -qx ready "$work/third-party" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+rm -f "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
+assert_status 0
+assert_log ''
+stop_holders
+mk_lock
+echo "a third-party lock screen listed in fallbacks counts as a live locker"
+
+[ "$LOCK_POLICY_RESTORE" = true ] || {
+    echo "main.lua must ship misc:allow_session_lock_restore = true so a crashed lock screen can be taken over" >&2
+    exit 1; }
+
+lockfile="$work/compositor-locked"
+mkdir "$lockfile"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn --grace 0
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+assert_marker no
+[ -s "$LOCK_POLICY_HOLDERS" ] || { echo "no respawned locker is alive" >&2; exit 1; }
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile run_lock
+assert_status 0
+assert_log ''
+stop_holders
+echo "a dead locker with the compositor locked respawns vigil-lock, and a later request finds it"
+
+rm -f "$respawns" "$work/race".*
+: > "$LOCK_POLICY_LOG"
+respawn_race() {
+    LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 LOCK_POLICY_VIGIL_LAG=1 run_lock
+    echo "$status" > "$work/race.$1"
+}
+respawn_race a & race_a=$!
+respawn_race b & race_b=$!
+wait "$race_a" "$race_b"
+[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 1 ] || {
+    echo "two concurrent requests on a crashed lock screen must respawn exactly once:" >&2
+    cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+if grep -q '^loginctl:' "$LOCK_POLICY_LOG"; then
+    echo "a concurrent respawn ended the session:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1
+fi
+[ "$(cat "$work/race.a") $(cat "$work/race.b")" = "0 0" ] || {
+    echo "both requests must succeed, got $(cat "$work/race.a") $(cat "$work/race.b")" >&2; exit 1; }
+stop_holders
+echo "two concurrent requests on a crashed lock screen respawn vigil-lock exactly once"
+
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_STATUS=1 run_lock
+assert_status 1
+assert_log "$three_respawns
+loginctl:terminate-session 7"
+assert_marker yes
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_STATUS=1 run_lock
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+echo "three failed respawns reach the failsafe, and a request inside the same 30 s goes straight there"
+
+mkdir -p "$work/planted"
+cat > "$work/planted/vigil-lock" <<'PLANTED'
+#!/bin/sh
+printf 'planted:%s\n' "$*" >> "$LOCK_POLICY_LOG"
+exit 0
+PLANTED
+chmod +x "$work/planted/vigil-lock"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+PATH="$work/planted:$PATH" LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn --grace 0
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+stop_holders
+echo "the respawn runs the pinned vigil-lock, never one from the caller's PATH"
+
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_RESTORE=false LOCK_POLICY_LOCK_FILE=$lockfile run_lock
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+grep -q 'misc:allow_session_lock_restore is off' "$work/stderr" || {
+    echo "with restore off the failsafe must say why no locker was started" >&2; exit 1; }
+mk_lock '' warn
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_RESTORE=false LOCK_POLICY_LOCK_FILE=$lockfile run_lock
+assert_status 1
+assert_log 'notify-send:-u critical -a hypr-de Lock screen crashed The session is still locked but nothing can unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
+rm -rf "$lockfile"
+mk_lock
+echo "with misc:allow_session_lock_restore set false a crashed lock screen goes straight to the failsafe"
+
+for lock_shell in 'bash --posix' dash; do
+    command -v "${lock_shell%% *}" >/dev/null 2>&1 || { echo "skip: no ${lock_shell%% *} to run lock-cmd.sh under"; continue; }
+    rm -f "$work/hypr-de-lock.lock"
+    mkdir "$work/hypr-de-lock.lock"
+    mk_lock 'swaylock -f'
+    rm -f "$marker" "$respawns"
+    : > "$LOCK_POLICY_LOG"
+    : > "$work/stderr"
+    LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+    assert_status 0
+    assert_log 'vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+swaylock:-f
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+    grep -q 'going ahead without serialising' "$work/stderr" || {
+        echo "$lock_shell: an unopenable fallback lock file must be logged, not end the run" >&2; exit 1; }
+    mk_lock
+    mkdir "$marker"
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_VIGIL_STATUS=1 run_lock
+    assert_status 1
+    assert_log 'vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+loginctl:terminate-session 7'
+    rmdir "$marker"
+    mkdir "$lockfile"
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+    assert_status 0
+    [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 1 ] || {
+        echo "$lock_shell: a crashed lock screen with an unopenable lock file was not respawned:" >&2
+        cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+    stop_holders
+    rm -rf "$lockfile" "$work/hypr-de-lock.lock"
+    echo "under $lock_shell an unopenable lock file or marker still reaches the fallbacks, the failsafe and the respawn"
+done
+lock_shell=
+
+watchers() {
+    pids=$("$real_pgrep" -f "$work/lock-cmd.sh --watch" || true)
+    n=0
+    for pid in $pids; do
+        parent=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status" 2>/dev/null || true)
+        [ -n "$parent" ] || continue
+        printf '%s\n' "$pids" | grep -qx "$parent" || n=$((n + 1))
+    done
+    echo "$n"
+}
+no_scope='^hypr-de-lock: systemd-run cannot start a user scope; starting the lock watcher as a plain process'
+mk_lock '' terminate '' 1
+rm -rf "$lockfile" "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
+if grep -q "$no_scope" "$LOCK_POLICY_JOURNAL"; then
+    echo "a watcher started in its scope logged the plain-process fallback" >&2; exit 1
+fi
+first=$(head -n1 "$LOCK_POLICY_HOLDERS")
+kill -9 "$first"
+i=0
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
+    echo "a locker killed while the session stayed locked was not respawned within 5 s:" >&2
+    cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+i=0
+until [ "$(grep -cvx "$first" "$LOCK_POLICY_HOLDERS")" -ge 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+second=$(grep -vx "$first" "$LOCK_POLICY_HOLDERS" | head -n1)
+[ -n "$second" ] && ! gone "$second" || { echo "no respawned locker is alive" >&2; exit 1; }
+grep -q '^loginctl:' "$LOCK_POLICY_LOG" && { echo "the watcher ran the failsafe" >&2; exit 1; }
+[ "$(watchers)" = 1 ] || { echo "expected exactly one watcher after the respawn, got $(watchers)" >&2; exit 1; }
+rm -rf "$lockfile"
+stop_holders
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 0 ] || { echo "the watcher outlived an unlocked session" >&2; exit 1; }
+[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
+    echo "the watcher locked a session that had been unlocked" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+mk_lock
+echo "a locker killed while the session stays locked is respawned within seconds with no lock request"
+
+mk_lock '' terminate '' 1
+rm -rf "$lockfile" "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_NO_USER_MANAGER=1 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 1 ] || { echo "with no user manager a lock started no watcher for its locker" >&2; exit 1; }
+grep -q "$no_scope" "$LOCK_POLICY_JOURNAL" || {
+    echo "the watcher started outside a scope without saying so in the journal:" >&2
+    cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
+i=0
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
+    echo "a watcher started with no user manager did not respawn a killed locker within 5 s:" >&2
+    cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+[ "$(watchers)" = 1 ] || { echo "expected exactly one plain-process watcher, got $(watchers)" >&2; exit 1; }
+rm -rf "$lockfile"
+stop_holders
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 0 ] || { echo "the plain-process watcher outlived an unlocked session" >&2; exit 1; }
+mk_lock
+echo "with no user manager the watcher starts as a plain process, says so in the journal, and still respawns"
+
+mk_lock '' terminate '' 1
+rm -rf "$lockfile" "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+stop_watchers
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile run_lock
+assert_status 0
+assert_log ''
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 1 ] || { echo "a request on a locked session did not restart a lost watcher" >&2; exit 1; }
+rm -rf "$lockfile"
+stop_holders
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+echo "a request while the lock is held restarts a lost watcher and starts no locker"
+
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_WATCH_SCOPE_STATUS=1 LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 1 ] || { echo "a scoped watcher launch that failed left no watcher" >&2; exit 1; }
+grep -q '^hypr-de-lock: systemd-run could not start the lock watcher in a scope (exit 1)' "$LOCK_POLICY_JOURNAL" || {
+    echo "the watcher was relaunched outside a scope without saying so:" >&2
+    cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
+i=0
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
+    echo "the relaunched watcher did not respawn a killed locker within 5 s:" >&2
+    cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+rm -rf "$lockfile"
+stop_holders
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+mk_lock
+echo "a scoped watcher launch that fails is relaunched as a plain process and says so"
+
+mk_lock '' terminate '' 1
+rm -rf "$lockfile" "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
+env -u XDG_SESSION_ID WAYLAND_DISPLAY="$display" LOCK_POLICY_LOCK_FILE=$lockfile \
+    "$work/lock-cmd.sh" --watch </dev/null >/dev/null 2>&1 &
+sleep 0.5
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 1 ] || { echo "a second watcher for the same display kept running" >&2; exit 1; }
+display=wayland-other
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+display=wayland-test
+assert_status 0
+i=0
+until [ "$(watchers)" = 2 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+sleep 6
+[ "$(watchers)" = 2 ] || { echo "a second session on another display got no watcher of its own" >&2; exit 1; }
+rm -rf "$lockfile"
+stop_holders
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 0 ] || { echo "a watcher outlived an unlocked session" >&2; exit 1; }
+mk_lock
+echo "one watcher per Wayland display: a second one for the same display exits, another display gets its own"
+
+pgrep_fail="$work/pgrep-fail"
+: > "$pgrep_fail"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
+assert_status 0
+assert_log ''
+rm -f "$pgrep_fail"
+echo "a pgrep that fails counts as a live locker: nothing is respawned"
+
+mk_lock '' terminate '' 1
+rm -rf "$lockfile"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+: > "$LOCK_POLICY_JOURNAL"
+: > "$pgrep_fail"
+kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
+sleep 2
+rm -rf "$lockfile"
+rm -f "$pgrep_fail"
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(grep -c 'cannot list screen lockers' "$LOCK_POLICY_JOURNAL")" = 1 ] || {
+    echo "a pgrep that keeps failing must be logged once, not every second:" >&2
+    cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 1 ] || {
+    echo "the watcher respawned while pgrep could not tell:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+stop_holders
+mk_lock
+echo "a watcher whose pgrep keeps failing says so once and respawns nothing"
+
+mkdir "$lockfile"
+rm -f "$marker"
+date +%s > "$respawns"
+date +%s >> "$respawns"
+date +%s >> "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn --grace 0
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+stop_holders
+rm -rf "$lockfile" "$respawns"
+echo "respawns stamped by the wall clock, which can step, do not use up the budget"
+
+slow="$work/hyprctl-slow"
+mk_lock '' terminate '' 1
+rm -rf "$lockfile" "$marker" "$respawns" "$slow"
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+i=0
+until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
+: > "$slow"
+kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
+i=0
+until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 250 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
+    echo "a locker killed while hyprctl gave no answer was not respawned within 25 s:" >&2
+    cat "$LOCK_POLICY_LOG" >&2; cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+respawned=$(grep '^vigil-lock:' "$LOCK_POLICY_LOG" | sed -n 2p)
+[ "$respawned" = "vigil-lock:--wait --no-warn --grace 0" ] || {
+    echo "the watcher's respawn opened a grace window: $respawned" >&2; exit 1; }
+grep -q '^hypr-de-lock: hyprctl locked gave no answer' "$LOCK_POLICY_JOURNAL" || {
+    echo "the watcher went on with no answer from hyprctl without saying so:" >&2
+    cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+grep -q '^loginctl:' "$LOCK_POLICY_LOG" && { echo "the watcher ran the failsafe" >&2; exit 1; }
+rm -f "$slow"
+rm -rf "$lockfile"
+stop_holders
+i=0
+until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$(watchers)" = 0 ] || { echo "the watcher outlived an unlocked session" >&2; exit 1; }
+mk_lock
+echo "a locker killed while hyprctl gives no answer is still respawned, and the watcher says why"
+
+gone="$work/hyprctl-gone"
+mkdir -p "$work/hypr/live-instance"
+sleep 300 &
+compositor_pid=$!
+printf '%s\nwayland-1\n' "$compositor_pid" > "$work/hypr/live-instance/hyprland.lock"
+for instance in gone-instance live-instance; do
+    mk_lock '' terminate '' 1
+    rm -rf "$lockfile" "$marker" "$respawns" "$gone"
+    : > "$LOCK_POLICY_LOG"
+    : > "$LOCK_POLICY_JOURNAL"
+    HYPRLAND_INSTANCE_SIGNATURE=$instance LOCK_POLICY_HYPRCTL_GONE=$gone LOCK_POLICY_LOCK_FILE=$lockfile \
+        LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+    assert_status 0
+    i=0
+    until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    : > "$gone"
+    kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
+    if [ "$instance" = gone-instance ]; then
+        i=0
+        until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+        [ "$(watchers)" = 0 ] || { echo "the watcher kept running after Hyprland exited" >&2; exit 1; }
+        [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 1 ] || {
+            echo "a watcher whose Hyprland has exited respawned a locker:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+        grep -q '^loginctl:' "$LOCK_POLICY_LOG" && { echo "a watcher whose Hyprland has exited ran the failsafe" >&2; exit 1; }
+    else
+        i=0
+        until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 150 ]; do sleep 0.1; i=$((i + 1)); done
+        [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
+            echo "a locker killed while a live Hyprland gave no answer was not respawned within 15 s:" >&2
+            cat "$LOCK_POLICY_LOG" >&2; cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+    fi
+    rm -rf "$lockfile" "$gone"
+    stop_holders
+    i=0
+    until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+done
+kill "$compositor_pid"
+mk_lock
+echo "a hyprctl that cannot connect means Hyprland is gone when its instance is, and stops the watcher; with Hyprland alive it is no answer"
+
+start_holder "$display"
+: > "$slow"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
+assert_status 0
+assert_log ''
+stop_holders
+mkdir "$lockfile"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn --grace 0
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+stop_holders
+rm -rf "$lockfile" "$slow"
+echo "with no answer from hyprctl a live locker means locked, and no locker means a respawn with no grace"
+
+start_holder wayland-other
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_VIGIL_STATUS=1 run_lock
+assert_status 1
+assert_log "$three_respawns
+loginctl:terminate-session 7"
+stop_holders
+echo "a locker on another display does not count as this session's"
+
+python3 -I -c '
+import ctypes, os, sys, time
+pid = os.fork()
+if pid == 0:
+    ctypes.CDLL(None).prctl(15, b"vigil-lock", 0, 0, 0)
+    os._exit(0)
+print(pid, flush=True)
+time.sleep(60)
+' > "$work/zombie" &
+echo $! >> "$LOCK_POLICY_HOLDERS"
+i=0
+until [ -s "$work/zombie" ] && gone "$(cat "$work/zombie")" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+cat "$work/zombie" >> "$LOCK_POLICY_HOLDERS"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_VIGIL_STATUS=1 run_lock
+assert_status 1
+assert_log "$three_respawns
+loginctl:terminate-session 7"
+stop_holders
+echo "a dead locker nothing has reaped yet is not a live locker"
+
+rm -f "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
+assert_status 1
+assert_log "$three_respawns
+loginctl:terminate-session 7"
+stop_holders
+echo "a denied locker still alive in a crashed-lock run does not count as the lock"
+
+mk_lock 'swaylock'
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_VIGIL_HOLDS=1 LOCK_POLICY_SWAYLOCK_STATUS=1 \
+    LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+assert_status 1
+assert_log "$three_respawns
+swaylock:
+swaylock:
+loginctl:terminate-session 7"
+stop_holders
+mk_lock
+echo "after a failed fallback on a crashed lock screen, a denied locker still alive is not the lock"
+
+mk_lock 'swaylock \&'
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_SWAYLOCK_HOLD=3 \
+    LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+assert_status 1
+assert_log "$three_respawns
+swaylock:
+loginctl:terminate-session 7"
+echo "on a crashed lock screen a backgrounded fallback that is merely alive is not a lock"
+
+mk_lock '' warn
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_VIGIL_STATUS=1 run_lock
+assert_status 1
+assert_log "$three_respawns
+notify-send:-u critical -a hypr-de Lock screen crashed The session is still locked but nothing can unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover."
+echo "failsafe=warn names the crashed lock screen and the way back"
+
+mk_lock 'swaylock -f'
+rm -rf "$lockfile" "$marker"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 LOCK_POLICY_VIGIL_STATUS=2 \
+    LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+assert_marker no
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile run_lock
+assert_status 0
+assert_log ''
+stop_holders
+rm -rf "$lockfile"
+echo "a locker that exits non-zero after the compositor locked is not a failure: no fallback, no failsafe"
+
+mk_lock 'swaylock -f'
+rm -rf "$lockfile" "$lockfile.claim" "$marker" "$work/barrier"
+: > "$LOCK_POLICY_LOG"
+race() {
+    LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_SWAYLOCK_BARRIER="$work/barrier" \
+        LOCK_POLICY_SWAYLOCK_LAG=0.5 \
+        LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+    echo "$status" > "$work/race.$1"
+}
+started=$(date +%s)
+race a & race_a=$!
+race b & race_b=$!
+wait "$race_a" "$race_b"
+elapsed=$(( $(date +%s) - started ))
+if grep -q '^loginctl:' "$LOCK_POLICY_LOG"; then
+    echo "two concurrent lock runs ended a locked session:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1
+fi
+[ "$(grep -c '^swaylock:locked$' "$LOCK_POLICY_LOG")" = 1 ] || {
+    echo "expected exactly one fallback lock:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+[ "$(cat "$work/race.a") $(cat "$work/race.b")" = "0 0" ] || {
+    echo "both racing runs must succeed, got $(cat "$work/race.a") $(cat "$work/race.b")" >&2; exit 1; }
+[ "$elapsed" -lt 10 ] || {
+    echo "the second run waited ${elapsed}s: a locker kept the fallback lock file held" >&2; exit 1; }
+stop_holders
+rm -rf "$lockfile" "$lockfile.claim"
+echo "two concurrent runs whose vigil-lock fails fall back once and terminate nothing"
+
+mk_lock
+rm -f "$lockfile" "$marker"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_STATUS=2 run_lock
+assert_status 1
+assert_log 'vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+loginctl:terminate-session 7'
+rm -f "$lockfile"
+echo "a locker that locked and then died is not a lock: the failsafe runs"
+
+mk_lock
+rm -f "$marker"
+: > "$LOCK_POLICY_LOG"
+started=$(date +%s)
+LOCK_POLICY_VIGIL_HANG=1 run_lock
+elapsed=$(( $(date +%s) - started ))
+assert_status 1
+assert_log 'vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+loginctl:terminate-session 7'
+[ "$elapsed" -lt 15 ] || {
+    echo "a vigil-lock that never confirmed held lock-cmd.sh for ${elapsed}s; the wait must be bounded" >&2
+    exit 1; }
+echo "a vigil-lock that never confirms is bounded and reaches the failsafe"
+
+: > "$LOCK_POLICY_LOG"
+VIGIL_IDLE_WARNING_SECONDS='1 0' run_lock --idle
+assert_status 0
+assert_log 'vigil-lock:--wait --warn 10'
+echo "a malformed idle warning falls back to the default instead of aborting the lock"
+
+mk_lock
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+run_lock
+assert_status 0
+grep -qx 'vigil-lock: exec vigil-lock --wait --no-warn' "$LOCK_POLICY_JOURNAL" || {
+    echo "vigil-lock was not started with its output on the journal as vigil-lock" >&2
+    cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_SCOPE_STATUS=1 run_lock
+assert_status 0
+grep -q '^hypr-de-lock: locker exited 1; retrying it bare' "$LOCK_POLICY_JOURNAL" || {
+    echo "lock-cmd.sh's own log lines did not reach the journal from a bind's /dev/null stderr" >&2
+    cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
+
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_JOURNAL_STATUS=1 run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+assert_marker no
+echo "a journal wrapper that cannot start does not count as a lock failure"
+
+mk_lock 'swaylock -f'
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_VIGIL_STATUS=1 \
+    LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+assert_status 0
+grep -qx 'swaylock: exec swaylock -f' "$LOCK_POLICY_JOURNAL" || {
+    echo "a fallback locker was not started with its output on the journal" >&2; exit 1; }
+
+mk_lock 'swaylock \&'
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_SWAYLOCK_HOLD=3 \
+    LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+assert_status 0
+grep -qx 'swaylock: exec swaylock' "$LOCK_POLICY_JOURNAL" || {
+    echo "a backgrounded fallback locker was not started with its output on the journal" >&2; exit 1; }
+
+mk_lock '' terminate "$work/no-journal.sock"
+: > "$LOCK_POLICY_LOG"
+: > "$LOCK_POLICY_JOURNAL"
+run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+[ ! -s "$LOCK_POLICY_JOURNAL" ] || {
+    echo "with no journal socket the locker must run directly" >&2; exit 1; }
+
+mk_lock
+: > "$LOCK_POLICY_JOURNAL"
+JOURNAL_STREAM=$(stat -L -c '%d:%i' "$work/stderr") LOCK_POLICY_SCOPE_STATUS=1 run_lock
+if grep -q '^hypr-de-lock:' "$LOCK_POLICY_JOURNAL"; then
+    echo "stderr already on the journal: log lines must not be written twice" >&2; exit 1
+fi
+echo "the locker's output and lock-cmd.sh's own lines reach the journal on every launch path"
+
+mk_lock '' warn
+start_holder "$display"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
+assert_status 0
+assert_log ''
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=false run_lock --failsafe
+assert_status 1
+assert_log 'notify-send:-u critical -a hypr-de Screen NOT locked No screen locker could start. This session is unlocked.'
+stop_holders
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
+assert_status 1
+assert_log 'notify-send:-u critical -a hypr-de Lock screen crashed The session is still locked but nothing can unlock it. Switch to a TTY (Ctrl+Alt+F2) to recover.'
+mk_lock
+: > "$LOCK_POLICY_LOG"
+run_lock --failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+rm -f "$marker"
+echo "the deadline failsafe leaves a held lock alone and otherwise runs the configured failsafe, starting no locker"
+
 mk_libexec session-locked.sh
 mk_libexec dpms-off-if-locked.sh
 LOCK_POLICY_COMPOSITOR_LOCKED=true "$work/session-locked.sh" || {
@@ -241,55 +959,13 @@ if LOCK_POLICY_COMPOSITOR_LOCKED=false LOCK_POLICY_LOCKED_HINT=yes "$work/sessio
     echo "session-locked.sh: a stale LockedHint must not authorise a blank" >&2; exit 1
 fi
 
-# The user's own idle inhibitor defers the blank; nothing else can, because
-# the listener ignores hypridle's inhibitor accounting entirely.
-if LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_INHIBIT_ENABLED=1 "$work/session-locked.sh"; then
-    echo "session-locked.sh: the user's idle inhibitor must defer the blank" >&2; exit 1
-fi
-LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_INHIBIT_ENABLED=0 "$work/session-locked.sh" || {
-    echo "session-locked.sh must blank a locked screen with the inhibitor off" >&2; exit 1; }
+LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_INHIBIT_ENABLED=1 "$work/session-locked.sh" || {
+    echo "session-locked.sh: a locked screen must blank even with the toggle held" >&2; exit 1; }
 
-# A wedged toggle daemon must not stall the condition. hypridle runs
-# condition_cmd through CProcess::runSync, which waits for the child to
-# exit with no deadline of its own, on the same single loop that drives
-# DPMS, the idle lock, unlock and sleep inhibits -- so a hang here freezes
-# the session's whole idle machinery, not just this check. The script
-# imposes its own bound and degrades to "blank as if no toggle": the
-# compositor lock is the security invariant, the toggle is a convenience.
-started=$(date +%s)
-if LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_INHIBIT_HANG=1 "$work/session-locked.sh"; then
-    :
-else
-    echo "session-locked.sh: a wedged toggle daemon must degrade to blanking" >&2; exit 1
-fi
-elapsed=$(( $(date +%s) - started ))
-[ "$elapsed" -lt 10 ] || {
-    echo "session-locked.sh waited ${elapsed}s on a wedged daemon; it must bound the call" >&2
-    exit 1; }
-
-# With no toggle installed at all, nothing was chosen, so a locked screen
-# blanks. The PATH here carries ONLY what the script needs and no system
-# directory: on a machine where logind-idle-control is genuinely installed
-# -- every real deployment, and this one -- a /usr/bin fallback would still
-# resolve it and the `command -v` guard would never be exercised.
 mkdir -p "$work/no-toggle"
 cp "$fixtures/hyprctl" "$work/no-toggle/hyprctl"
 cp "$(command -v timeout)" "$work/no-toggle/timeout"
-sed -e "s|^PATH=.*|PATH=$work/no-toggle; export PATH|" \
-    "$root/dist/libexec/session-locked.sh" > "$work/session-locked-no-toggle.sh"
-chmod +x "$work/session-locked-no-toggle.sh"
-LOCK_POLICY_COMPOSITOR_LOCKED=true "$work/session-locked-no-toggle.sh" || {
-    echo "session-locked.sh must blank when no toggle is installed" >&2; exit 1; }
-# NOTE: this pins the behaviour, not the `command -v` guard that implements
-# it. Removing the guard is an equivalent mutant: `timeout 2
-# logind-idle-control status 2>/dev/null` on an absent binary yields the
-# same empty stdout as never calling it, because the exec failure goes to
-# the stderr this script discards. The guard earns its place by avoiding a
-# fork+exec on every retry, which is a cost argument, not one a black-box
-# test can make. Do not claim this case kills that mutation.
 
-# A wedged compositor must not stall either script, for the same reason a
-# wedged toggle daemon must not: both run on hypridle's single loop.
 started=$(date +%s)
 LOCK_POLICY_COMPOSITOR_HANG=1 "$work/session-locked.sh" && {
     echo "session-locked.sh: an unanswered compositor must not authorise a blank" >&2; exit 1; }
@@ -300,72 +976,125 @@ elapsed=$(( $(date +%s) - started ))
 [ "$elapsed" -lt 15 ] || {
     echo "a wedged compositor stalled the scripts for ${elapsed}s; both must bound it" >&2
     exit 1; }
-# The on-timeout re-checks the lock itself: safe even without condition_cmd.
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_COMPOSITOR_LOCKED=true "$work/dpms-off-if-locked.sh"
 assert_log 'hyprctl:dispatch hl.dsp.dpms({ action = '\''off'\'' })'
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_COMPOSITOR_LOCKED=false LOCK_POLICY_LOCKED_HINT=yes "$work/dpms-off-if-locked.sh"
 assert_log ''
-# A hyprctl planted earlier in the caller's PATH is never consulted: the
-# unmodified script resets PATH before asking the compositor.
-mkdir -p "$work/planted"
+mkdir -p "$work/planted" "$work/system"
 printf '#!/bin/sh\necho true\n' > "$work/planted/hyprctl"
-chmod +x "$work/planted/hyprctl"
-# (Empty instance signature: the real hyprctl it then finds must fail, not
-# answer for whatever compositor the developer is sitting in.)
-if PATH="$work/planted:$PATH" HYPRLAND_INSTANCE_SIGNATURE='' LOCK_POLICY_COMPOSITOR_LOCKED=true \
-    "$root/dist/libexec/session-locked.sh" 2>/dev/null; then
+printf '#!/bin/sh\necho false\n' > "$work/system/hyprctl"
+ln -s "$(command -v timeout)" "$work/system/timeout"
+chmod +x "$work/planted/hyprctl" "$work/system/hyprctl"
+sed -e "s|^PATH=/usr/local/bin:/usr/bin:/bin;|PATH=$work/system;|" \
+    "$root/dist/libexec/session-locked.sh" > "$work/session-locked-pinned.sh"
+grep -q "^PATH=$work/system;" "$work/session-locked-pinned.sh" || {
+    echo "session-locked.sh must pin PATH to root-owned directories" >&2; exit 1; }
+if PATH="$work/planted:$PATH" sh "$work/session-locked-pinned.sh" 2>/dev/null; then
     echo "session-locked.sh consulted a PATH-planted hyprctl" >&2; exit 1
 fi
 
-# --- the listener wiring is structural, not a single grep ------------------
+mk_libexec no-keep-awake.sh
+"$work/no-keep-awake.sh" || {
+    echo "no-keep-awake.sh: with no claims, ladder entry must be allowed" >&2; exit 1; }
+if out=$(LOCK_POLICY_INHIBIT_CLIENT=chromium "$work/no-keep-awake.sh"); then
+    echo "no-keep-awake.sh: a Wayland client claim must block ladder entry" >&2; exit 1
+else
+    [ "$out" = "wayland:chromium" ] || {
+        echo "no-keep-awake.sh must name the Wayland holder, got '$out'" >&2; exit 1; }
+fi
+if LOCK_POLICY_INHIBIT_ENABLED=1 "$work/no-keep-awake.sh" >/dev/null; then
+    echo "no-keep-awake.sh: the toggle must block ladder entry" >&2; exit 1
+fi
+if LOCK_POLICY_LOGIND_IDLE_BLOCK=1 "$work/no-keep-awake.sh" >/dev/null; then
+    echo "no-keep-awake.sh: a logind idle block must block ladder entry" >&2; exit 1
+fi
+if LOCK_POLICY_GAME=steam "$work/no-keep-awake.sh" >/dev/null; then
+    echo "no-keep-awake.sh: a running Steam game must block ladder entry" >&2; exit 1
+fi
+if LOCK_POLICY_GAME=gamescope "$work/no-keep-awake.sh" >/dev/null; then
+    echo "no-keep-awake.sh: a gamescope session must block ladder entry" >&2; exit 1
+fi
+started=$(date +%s)
+LOCK_POLICY_COMPOSITOR_HANG=1 "$work/no-keep-awake.sh" || {
+    echo "no-keep-awake.sh: a wedged compositor alone must not read as a claim" >&2; exit 1; }
+elapsed=$(( $(date +%s) - started ))
+[ "$elapsed" -lt 10 ] || {
+    echo "no-keep-awake.sh waited ${elapsed}s on a wedged compositor" >&2; exit 1; }
+
 conf="$root/dist/hypr/hypridle.conf"
-# Exactly one listener ignores hypridle's inhibitor accounting -- the
-# locked-screen blanker. That accounting covers three sources: the user's
-# deliberate logind toggle, the freedesktop ScreenSaver D-Bus API, and
-# Wayland surface inhibitors that video players and browsers set on their
-# own. A locked screen must not be held lit by the latter two, so the
-# listener ignores them all and session-locked.sh re-admits the one the
-# user actually chose.
-[ "$(grep -cE '^[[:space:]]*ignore_inhibit=true$' "$conf")" = 1 ] || {
-    echo "hypridle.conf: exactly one listener may ignore inhibitors" >&2; exit 1; }
+[ "$(grep -cE '^[[:space:]]*ignore_inhibit=true$' "$conf")" = 2 ] || {
+    echo "hypridle.conf: exactly the two lock-gated listeners ignore inhibitors" >&2; exit 1; }
+has_line() {
+    printf '%s' "$1" | grep -q "^  $(printf '%s' "$2" | sed 's/[$]/\\$/g')"
+}
+knob() { sed -n "s/^\$$1[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p" "$conf"; }
+[ "$(knob blank_timeout)" = 30 ] || {
+    echo "hypridle.conf: \$blank_timeout no longer defaults to 30" >&2; exit 1; }
 block=$(awk '/^listener \{/{inb=1;b="";next} inb&&/^\}/{inb=0; if (b ~ /session-locked\.sh/) print b; next} inb{b=b $0 "\n"}' "$conf")
-for want in 'timeout=30' 'condition_cmd=@LIBEXECDIR@/session-locked.sh' 'condition_retry=' \
+for want in 'timeout=$blank_timeout' 'condition_cmd=@LIBEXECDIR@/session-locked.sh' 'condition_retry=' \
             'on-timeout=@LIBEXECDIR@/dpms-off-if-locked.sh'; do
-    printf '%s' "$block" | grep -q "^  $want" || {
+    has_line "$block" "$want" || {
         echo "hypridle.conf: the locked-screen listener lost '$want'" >&2; exit 1; }
 done
-# No raw DPMS-off anywhere in the config -- not an on-timeout, not an
-# on-resume, not after_sleep_cmd. The only blank in the session goes
-# through the lock-checking script, so a literal off dispatch here is a
-# second blanker by definition.
 if grep -F "action = 'off'" "$conf" | grep -q .; then
     echo "hypridle.conf: a raw dpms-off dispatch bypasses the lock checks" >&2; exit 1
 fi
-# Every command hypridle can run is pinned as a set, matched with leading
-# whitespace stripped: counting one exact line let a re-added blanker sit
-# beside it, and a differently-indented or on-resume-mounted script slipped
-# past a check that only read `on-timeout=` at exactly two spaces.
 want_cmds='after_sleep_cmd=hyprctl dispatch "hl.dsp.dpms({ action = '"'"'on'"'"' })"
 before_sleep_cmd=@LIBEXECDIR@/lock-cmd.sh --sleep
 lock_cmd=@LIBEXECDIR@/lock-cmd.sh
+on-resume=@LIBEXECDIR@/idle-suspend.sh --cancel
 on-resume=hyprctl dispatch "hl.dsp.dpms({ action = '"'"'on'"'"' })"
 on-timeout=@LIBEXECDIR@/dpms-off-if-locked.sh
+on-timeout=@LIBEXECDIR@/idle-suspend.sh
 on-timeout=@LIBEXECDIR@/lock-cmd.sh --idle'
 got_cmds=$(sed -n 's/^[[:space:]]*\(on-timeout\|on-resume\|after_sleep_cmd\|before_sleep_cmd\|lock_cmd\)=/\1=/p' \
-    "$conf" | sort)
+    "$conf" | LC_ALL=C sort)
 [ "$got_cmds" = "$want_cmds" ] || {
     echo "hypridle.conf: the set of commands hypridle runs changed" >&2
     printf 'expected:\n%s\nactual:\n%s\n' "$want_cmds" "$got_cmds" >&2
     exit 1; }
 
-# --- one blanker, and it blanks only a locked compositor -------------------
-# The locked listener is the session's only DPMS-off. A blank must follow
-# the compositor lock and nothing else: not logind's LockedHint (a hint
-# outlives a locker that died) and never an unlocked session, whose dark
-# screen would be indistinguishable from a locked one.
-blanker() {  # blanker <compositor-locked> <hint>; echoes locked|none
+mk_libexec idle-suspend.sh
+: > "$LOCK_POLICY_LOG"
+"$work/idle-suspend.sh"
+assert_log 'hyprstate:suspend request'
+: > "$LOCK_POLICY_LOG"
+"$work/idle-suspend.sh" --cancel
+assert_log 'hyprstate:suspend cancel'
+: > "$LOCK_POLICY_LOG"
+sed -e "s|^PATH=.*|PATH=$work/no-toggle; export PATH|" \
+    "$root/dist/libexec/idle-suspend.sh" > "$work/idle-suspend-no-hyprstate.sh"
+chmod +x "$work/idle-suspend-no-hyprstate.sh"
+"$work/idle-suspend-no-hyprstate.sh" || {
+    echo "idle-suspend.sh must exit 0 when hyprstate is absent" >&2; exit 1; }
+if [ -s "$LOCK_POLICY_LOG" ]; then
+    echo "idle-suspend.sh ran something with hyprstate absent" >&2; exit 1
+fi
+[ "$(knob lock_timeout)" = 180 ] || {
+    echo "hypridle.conf: \$lock_timeout no longer defaults to 180" >&2; exit 1; }
+lblock=$(awk '/^listener \{/{inb=1;b="";next} inb&&/^\}/{inb=0; if (b ~ /lock-cmd\.sh --idle/) print b; next} inb{b=b $0 "\n"}' "$conf")
+for want in 'timeout=$lock_timeout' 'condition_cmd=@LIBEXECDIR@/no-keep-awake.sh' 'condition_retry='; do
+    has_line "$lblock" "$want" || {
+        echo "hypridle.conf: the idle-lock listener lost '$want'" >&2; exit 1; }
+done
+if printf '%s' "$lblock" | grep -qE '^[[:space:]]*ignore_inhibit'; then
+    echo "hypridle.conf: the idle-lock listener must keep the inhibitor ledger as its second belt" >&2; exit 1
+fi
+
+[ "$(knob suspend_timeout)" = 900 ] || {
+    echo "hypridle.conf: \$suspend_timeout no longer defaults to 900" >&2; exit 1; }
+sblock=$(awk '/^listener \{/{inb=1;b="";next} inb&&/^\}/{inb=0; if (b ~ /idle-suspend\.sh/) print b; next} inb{b=b $0 "\n"}' "$conf")
+for want in 'timeout=$suspend_timeout' 'ignore_inhibit=true' \
+            'condition_cmd=@LIBEXECDIR@/session-locked.sh' 'condition_retry=' \
+            'on-timeout=@LIBEXECDIR@/idle-suspend.sh' \
+            'on-resume=@LIBEXECDIR@/idle-suspend.sh --cancel'; do
+    has_line "$sblock" "$want" || {
+        echo "hypridle.conf: the idle-suspend listener lost '$want'" >&2; exit 1; }
+done
+
+blanker() {
     : > "$LOCK_POLICY_LOG"
     LOCK_POLICY_COMPOSITOR_LOCKED=$1 LOCK_POLICY_LOCKED_HINT=$2 "$work/session-locked.sh" \
         && LOCK_POLICY_COMPOSITOR_LOCKED=$1 LOCK_POLICY_LOCKED_HINT=$2 "$work/dpms-off-if-locked.sh"
@@ -380,16 +1109,6 @@ for case in "true yes locked" "true no locked" "false no none" "false yes none";
         exit 1; }
 done
 
-# --- an upgrade must not leave a stale idle policy running ----------------
-# hypridle reads hypridle.conf once at startup and never watches it, so a
-# package that rewrites the idle policy is inert until something restarts
-# it. On 2026-08-26 that left a four-day-old hypridle with no locked-screen
-# listener at all, on a machine whose packages were fully up to date.
-#
-# Run against a fixture with runuser/id/stat stubbed, the way
-# privacy-privilege.sh already exercises the sibling. Grepping the source
-# for the strings it ought to contain proves nothing: a comment mentioning
-# try-restart satisfies a grep for try-restart.
 restarter="$root/dist/libexec/hypr-de-restart-session-units"
 [ -x "$restarter" ] || {
     echo "the post-transaction unit restarter is missing or not executable" >&2; exit 1; }
@@ -404,11 +1123,6 @@ grep -q "$rfix" "$rhelper" || {
     exit 1; }
 
 rbin="$work/rbin2"; mkdir -p "$rbin"
-# The stubs EXECUTE rather than fake: runuser drops its own arguments and
-# runs the command, so the script's real logic -- including the verdict it
-# folds into `sh -c` -- runs against stubbed systemctl and hyprctl. A stub
-# that answered on the script's behalf would test the mock, not the script,
-# and that is exactly how a lock guard that can never fire got through.
 cat > "$rbin/runuser" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$RESTART_OUT"
@@ -447,19 +1161,15 @@ import socket
 s = socket.socket(socket.AF_UNIX); s.bind('$rfix/1000/hypr/testsig/.socket.sock')
 " 2>/dev/null || true
 
-run_restarter() { # run_restarter <env assignments...>
+run_restarter() {
     : > "$RESTART_OUT"; rm -f "$RESTART_OUT.did"
     env "$@" PATH="$rbin:$PATH" RESTART_OUT="$RESTART_OUT" bash "$rhelper" 2>&1
 }
 
-# It must bound every call it makes as another user: an unbounded
-# systemctl against a socket the user controls holds pacman's lock for ever.
 grep -qE 'timeout( -k [0-9]+)? [0-9]+ runuser' "$restarter" || {
     echo "the restarter must bound runuser: a user-owned socket can hang systemctl for ever" >&2
     exit 1; }
 
-# An unlocked session is restarted, and the lock check carries a signature
-# (without one the real hyprctl refuses, which reads as "not locked").
 out=$(run_restarter FIXTURE_LOCKED=false || true)
 grep -q 'systemctl try-restart' "$RESTART_OUT" || {
     echo "an unlocked session did not get its unit restarted" >&2; exit 1; }
@@ -468,49 +1178,36 @@ grep -q 'HYPRLAND_INSTANCE_SIGNATURE=testsig' "$RESTART_OUT" || {
 printf '%s' "$out" | grep -q 'restarted 1' || {
     echo "a real restart was not reported" >&2; exit 1; }
 
-# A LOCKED session is left alone: hypridle is KillMode=control-group and a
-# locker in its cgroup dies with it, which is a lockout, not an annoyance.
 run_restarter FIXTURE_LOCKED=true >/dev/null || true
 grep -q 'systemctl try-restart' "$RESTART_OUT" && {
     echo "a locked session was restarted; that can kill the locker" >&2; exit 1; }
 
-# Unreadable lock state with a compositor present must FAIL CLOSED.
 run_restarter FIXTURE_LOCKED=false FIXTURE_HYPRCTL_BROKEN=1 >/dev/null || true
 grep -q 'systemctl try-restart' "$RESTART_OUT" && {
     echo "lock state was unreadable and it restarted anyway; that must fail closed" >&2
     exit 1; }
 
-# A restart that dies immediately is NOT a success: the user is left with no
-# idle policy at all, which is worse than the stale one they had.
 out=$(run_restarter FIXTURE_LOCKED=false FIXTURE_ACTIVE=1 FIXTURE_FAILED=0 || true)
 printf '%s' "$out" | grep -q 'failed state' || {
     echo "a unit that died on restart was not reported as failed" >&2; exit 1; }
 printf '%s' "$out" | grep -q 'restarted 1' && {
     echo "a unit that died on restart was counted as a success" >&2; exit 1; }
 
-# Ownership is enforced by behaviour, not by the string being present.
 printf '#!/bin/sh\necho 4242\n' > "$rbin/stat"
 run_restarter FIXTURE_LOCKED=false >/dev/null || true
 [ -s "$RESTART_OUT" ] && {
     echo "ran as a user for a runtime dir that uid does not own" >&2; exit 1; }
 printf '#!/bin/sh\necho 1000\n' > "$rbin/stat"
 
-# Never fails the transaction, whatever happened. Tested with `if !`, since
-# under set -e a bare invocation aborts before $? can be read.
 if ! run_restarter FIXTURE_LOCKED=true >/dev/null 2>&1; then
     echo "the restarter must never fail the transaction" >&2; exit 1
 fi
 
-# Wired into both package managers, in its OWN pacman hook: alpm's Exec is
-# not repeatable, so a second Exec in hook 95 silently replaces the reload
-# that hook exists for.
 grep -q 'hypr-de-restart-session-units' "$root/dist/pacman/96-hypr-de-restart-units.hook" || {
     echo "the restarter has no pacman hook of its own" >&2; exit 1; }
 grep -q 'hypr-de-restart-session-units' "$root/packaging/hypr-de.spec" || {
     echo "the rpm scriptlet does not run the restarter" >&2; exit 1; }
 for hook in "$root"/dist/pacman/*.hook; do
-    # `|| true`: grep -c exits 1 on a zero count, which under set -e would
-    # abort the suite at the assignment and never print why.
     n=$(grep -c '^Exec' "$hook" || true)
     [ "$n" = 1 ] || {
         echo "$(basename "$hook") has $n Exec lines; alpm keeps only the last" >&2; exit 1; }

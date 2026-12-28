@@ -1,5 +1,5 @@
 Name:           hypr-de
-Version:        0.2.29
+Version:        0.2.39
 Release:        1%{?dist}
 Summary:        Alpha Hyprland config set (not ready)
 
@@ -10,13 +10,12 @@ Source0:        %{url}/archive/v%{version}/hypr-DE-%{version}.tar.gz
 BuildArch:      noarch
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  file
-# %%check's gen-deps.sh drift gate parses deps.toml with python3/tomllib
 BuildRequires:  python3
-# %check drives the waybar colorpicker, which builds its JSON with jq.
 BuildRequires:  jq
+BuildRequires:  bubblewrap
+BuildRequires:  /usr/bin/flock
+BuildRequires:  /usr/bin/pgrep
 
-# Runtime deps are generated from deps.toml — edit THAT file and re-run
-# packaging/gen-deps.sh print fedora main; CI (gen-deps.sh check) gates drift.
 Requires:       SwayNotificationCenter
 Requires:       bluez
 Requires:       bluez-obexd
@@ -29,25 +28,25 @@ Recommends:     gpu-screen-recorder
 Requires:       grim
 Requires:       gtk4
 Requires:       hypridle >= 0.1.8
-Requires:       hyprland >= 0.56
+Requires:       hyprland >= 0.57
 Requires:       hyprland-guiutils
 Requires:       hyprland-qt-support
-Requires:       hyprland-workspace-zones
 Requires:       hyprpicker
 Requires:       hyprpolkitagent
 Requires:       hyprpwcenter
 Requires:       hyprshutdown
-Requires:       hyprstate >= 2.5.0
+Requires:       hyprstate >= 2.6.0
 Requires:       dials
+Requires:       accountsservice
 Requires:       jetbrains-mono-fonts
-# Nerd variants come from hypr-de-extras (none exist in Fedora proper); the
-# waybar/swaync stylesheets request these families by name
 Requires:       jetbrains-mono-nerd-fonts
 Requires:       jq
 Requires:       kitty
 Requires:       neovim
 Requires:       libadwaita
 Requires:       /usr/bin/notify-send
+Requires:       /usr/bin/flock
+Requires:       /usr/bin/pgrep
 Requires:       lmtt
 Requires:       logind-idle-control >= 0.2.4
 Requires:       man-db
@@ -66,8 +65,6 @@ Requires:       playerctl
 Requires:       python3
 Requires:       python3-dbus
 Requires:       python3-gobject
-# nett00n's uwsm RPM omits this; without the xdg module uwsm tracebacks on
-# import and every greeter login dies instantly (see deps.toml [session])
 Requires:       python3-pyxdg
 Requires:       qt6ct
 Requires:       slurp
@@ -126,19 +123,21 @@ steam-clean-shutdown user units.
 cp -a dist dist-build
 LIBEXECDIR=%{_libexecdir}/hypr-de \
 WAYBAR_CFFI=%{_libdir}/waybar/workspace_buttons.so \
+SCENE_PLUGIN=%{_prefix}/lib/hypr-de/hypr-de-scene.so \
     ./packaging/substitute.sh dist-build
-# lmtt modules install under the generic system module dir
 mkdir -p dist-build/lmtt-system-modules
 mv dist-build/lmtt/modules/* dist-build/lmtt-system-modules/
 
 %check
-# Syntax-check every shipped shell script, the Lua payload, and Python helpers
 find dist-build/bin dist-build/libexec -type f -exec sh -c 'head -1 "$1" | grep -q "^#!/bin/bash" && bash -n "$1"' _ {} \;
 find dist-build/bin dist-build/libexec -type f -exec sh -c 'head -1 "$1" | grep -q python && python3 -m py_compile "$1"' _ {} \;
 ./packaging/gen-deps.sh check
 ./packaging/check-units.sh
+export HYPR_DE_ALLOW_UNSEALED=1
 ./tests/lock-policy.sh
+./tests/hypridle-override.sh
 ./tests/command-construction.sh
+./tests/media-stream.sh
 ./tests/user-config-safety.sh
 ./tests/privacy-privilege.sh
 ./tests/installer-trust.sh
@@ -152,23 +151,20 @@ LIBEXECDIR=%{_libexecdir}/hypr-de \
     ./packaging/install.sh dist-build %{buildroot} main
 LIBEXECDIR=%{_libexecdir}/hypr-de \
     ./packaging/install.sh dist-build %{buildroot} gaming
-# lmtt system modules (searched by lmtt's system module path)
 install -d %{buildroot}%{_datadir}/lmtt/modules
 install -Dpm644 dist-build/lmtt-system-modules/* -t %{buildroot}%{_datadir}/lmtt/modules/
 
 %post
-%systemd_user_post swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service waybar-watchdog.timer wayland-env-guard.path wayland-env-guard.service wayland-env-guard.timer hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
+%systemd_user_post swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service wayland-env-guard.path wayland-env-guard.service wayland-env-guard.timer hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
 %{_libexecdir}/hypr-de/hypr-de-sys-setup >/dev/null 2>&1 || :
 
 %posttrans
-# Same reason as the Arch pacman hook: rpm replaces watched config files by
-# unlinking and rewriting them, which can latch a bogus Hyprland config
-# error banner on a live session. Reload once, best-effort.
 %{_libexecdir}/hypr-de/hypr-de-reload-sessions >/dev/null 2>&1 || :
 %{_libexecdir}/hypr-de/hypr-de-restart-session-units >/dev/null 2>&1 || :
+systemctl --global disable --no-reload waybar-watchdog.timer >/dev/null 2>&1 || :
 
 %preun
-%systemd_user_preun swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service waybar-watchdog.timer wayland-env-guard.path wayland-env-guard.service wayland-env-guard.timer hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
+%systemd_user_preun swaybg.service waybar-reload.path waybar-reload.service waybar-watchdog.service wayland-env-guard.path wayland-env-guard.service wayland-env-guard.timer hyprland-configreload-listener.service hypr-de-prime-theme.service logind-idle-control-tray.service
 
 %post gaming
 %systemd_user_post bp-game-focus.service steam-clean-shutdown.service
@@ -195,6 +191,7 @@ install -Dpm644 dist-build/lmtt-system-modules/* -t %{buildroot}%{_datadir}/lmtt
 %{_datadir}/lmtt/modules/hypr-de-waybar.toml
 %{_datadir}/lmtt/modules/hypr-de-swaync.toml
 %{_datadir}/lmtt/modules/hypr-de-nvim.toml
+%{_datadir}/lmtt/modules/hypr-de-wallpaper.toml
 %{_prefix}/lib/systemd/user/*
 %exclude %{_prefix}/lib/systemd/user/bp-game-focus.service
 %exclude %{_prefix}/lib/systemd/user/steam-clean-shutdown.service
@@ -220,6 +217,104 @@ install -Dpm644 dist-build/lmtt-system-modules/* -t %{buildroot}%{_datadir}/lmtt
 %{_prefix}/lib/environment.d/70-hypr-de-gaming.conf
 
 %changelog
+* Tue Nov 10 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.39-1
+- Workspace zones are plain Lua in main.lua and no longer need the
+  workspace-zones compositor plugin. The plugin was built against
+  Hyprland's internal headers, so each Hyprland release broke it, and its
+  exact version pin held Hyprland upgrades back until a port existed (it
+  kept machines on 0.56.2 after 0.57 fixed a compositor crash). The three
+  zone keybinds behave as before. Leaving a workspace closes its zone
+  through the built-in binds.hide_special_on_workspace_change, which
+  main.lua already set.
+- hyprland-workspace-zones is no longer required. main.lua no longer loads
+  a plugin, and hypr-de-setup no longer warns when it is missing.
+- Requires hyprland >= 0.57, for the Lua query API the zones use and for
+  the crash fix.
+
+* Tue Oct 13 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.38-1
+- hypr-de-wallpaper lmtt module: after every `lmtt switch`, swaybg and the
+  hyprlock conf follow the appearance registry, so a wallpaper set from
+  dials (or `lmtt wallpaper set`) reaches the desktop without a re-login.
+  swaybg restarts only when it shows a different image; a theme toggle
+  restarts nothing.
+
+* Tue Oct 13 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.37-1
+- Battery: periodic polling replaced by events wherever one exists. The
+  waybar clock drops seconds and ticks at 60 s; battery reads at 60 s
+  (udev still delivers plug/unplug at once); cpu, memory and temperature
+  in the collapsed drawer run at 30 s; custom/power-profile runs once and
+  refreshes only on SIGRTMIN+9 (hyprstate sends it on a profile change,
+  the click keeps sending it as a belt); custom/media is one long-lived
+  `playerctl --follow` stream instead of five processes every 2 s.
+- waybar-watchdog.timer (every 30 s) is gone: waybar.service Wants= the
+  check, so every start of the bar runs it once after a 5 s settle, and
+  the Hyprland event listener runs it after a monitor is added or
+  removed. hypr-de-setup sweeps the retired timer's enablement symlink;
+  the post-transaction hook stops it in sessions logged in before the
+  upgrade.
+- wayland-env-guard.timer runs every 30 min (was 5) with 5 min accuracy;
+  the .path unit remains the primary trigger.
+- Per-host idle timeouts: hypridle.conf declares $lock_timeout (180),
+  $blank_timeout (30) and $suspend_timeout (900) at its top; a host
+  redefines any of them in ~/.config/hypr-de/hypridle.conf and restarts
+  hypridle. hypridle-launch (new, execs hypridle from the drop-in)
+  splices the file in after the defaults, keeps the policy byte for
+  byte, and drops anything that is not a known knob with a whole number
+  of seconds. No file, no change.
+* Fri Oct 02 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.36-1
+- Screen recorder: SHIFT+Print stops the running recording instead of
+  starting another, and the waybar REC indicator shows while recording.
+  hypr-de-record now loads base.sh from the libexec dir when run from the
+  bin dir, and is_recording matches the 15-char truncated comm
+  (gpu-screen-reco).
+* Thu Sep 04 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.35-1
+- Warn visuals: the lock wallpaper fades in across the WHOLE warn window
+  (vigil.toml lock.warning wallpaper_in_ms=10000) instead of flashing in
+  during the final 1.5 s - the blur ramps up fast while the bg image
+  gradually materializes, two parallel tracks toward the lock.
+  Seat-confirmed against the decided model.
+* Thu Sep 04 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.34-1
+- The warn/blur never starts under a live keep-awake claim. The 180 s
+  idle-lock listener gains a STATELESS claim gate (no-keep-awake.sh,
+  condition_retry=10) that re-derives Wayland client inhibitors, the
+  user's toggle, logind idle-blocks, and a running game (Steam overlay /
+  gamescope) at fire time. hypridle's own ScreenSaver ledger stays as the
+  second belt - it is kept, not trusted: a hypridle restart wipes it and
+  clients never re-register, which is how a package upgrade mid-game
+  dropped Steam's "Playing a game" claim and blurred over a live game.
+- The 10 s condition retry implements decision 2's clock: a claim
+  releasing after a long absence warns and locks within ~10 s.
+* Thu Sep 04 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.33-1
+- The decided idle/power ladder (POWER_SPEC.md, 2026-09-04): keep-awake
+  claims -- the user's toggle and app inhibitors alike, indistinguishable --
+  govern only the unlocked machine, where they prevent the 180 s idle lock.
+  Once locked, nothing is consulted again.
+- A locked screen always blanks: session-locked.sh is now a pure compositor
+  lock check; the toggle re-admission that kept a locked screen lit is gone.
+- The 900 s idle-suspend listener ignores inhibitors and gates on the
+  compositor lock (condition_cmd=session-locked.sh, condition_retry), the
+  same shape as the blanker: lock ends every claim's authority, and a
+  machine a claim kept unlocked never fires it.
+* Wed Sep 03 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.32-1
+- Idle suspend now ships as a sane default. A third hypridle listener
+  (timeout=900) asks hyprstate via `hyprstate suspend request`; hyprstate
+  owns the rest -- the 30 s grace countdown, proof of a live locker,
+  cancellation, and the logind Suspend() call -- the identical path a lid
+  close takes. Before this, hypridle only locked (180 s) and blanked (30 s
+  later) and nothing ever suspended a lidless desktop.
+- idle-suspend.sh is a PATH-pinned libexec bridge (BAR-017); a missing
+  hyprstate is a silent no-op. The listener deliberately does NOT
+  ignore_inhibit, so media, calls, and the user's toggle each defer the
+  suspend; hyprstate re-checks logind inhibitors and parks the request in
+  DEFERRED. Floor raised to hyprstate >= 2.6.0 for the request verb.
+* Wed Sep 03 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.30-1
+- Blank-guard: an output re-added during locked blanking joins the blank.
+  Deep-sleeping monitors drop their hotplug line ~20 s after DPMS-off and
+  re-announce as if freshly plugged, relighting for ~6 minutes per cycle.
+  The configreload listener now re-runs the lock-gated blank when the
+  compositor holds the lock AND another enabled output is already dark -
+  a monitor plugged in at the lit lock screen stays lit.
+
 * Sun Aug 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.29-1
 - swaybg reads the appearance-profiles registry, the file vigil reads, so
   the desktop and the lock screen cannot show different wallpapers. It used

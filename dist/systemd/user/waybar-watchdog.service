@@ -1,12 +1,10 @@
 [Unit]
-Description=Waybar zombie process watchdog
+Description=Waybar health check (bars visible, no zombie)
 After=waybar.service
 
 [Service]
 Type=oneshot
+ExecStartPre=/bin/sleep 5
 ExecStart=@LIBEXECDIR@/waybar-watchdog.sh
 StandardOutput=journal
 StandardError=journal
-
-[Install]
-WantedBy=default.target

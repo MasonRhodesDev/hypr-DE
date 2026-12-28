@@ -1,21 +1,12 @@
 #!/bin/bash
-# Does the screen locker survive its launcher?
-#
-# Every lock path goes through hypridle's lock_cmd, so without care the locker
-# ends up inside hypridle.service's cgroup. That unit is KillMode=control-group,
-# so restarting hypridle -- a config change, a crash, an upgrade -- kills the
-# locker while the session is still locked. The compositor then shows "the
-# lockscreen app died" and the only way back in is a TTY.
-#
-# Red/green: this fails on a build that launches the locker inline, passes on
-# one that runs it in its own transient scope.
+[ -e /etc/hypr-de-qemu-fresh ] || { echo "$0: runs only inside the qemu-fresh VM" >&2; exit 2; }
 set -uo pipefail
 
 fail=0
 ok()  { printf 'ok   %s\n' "$*"; }
 bad() { printf 'FAIL %s\n' "$*"; fail=1; }
 
-XDG_RUNTIME_DIR="/run/user/$(id -u)"   # split: export+assign masks id(1) status (SC2155)
+XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export XDG_RUNTIME_DIR
 eval "$(systemctl --user show-environment 2>/dev/null \
     | grep -E '^(HYPRLAND_INSTANCE_SIGNATURE|WAYLAND_DISPLAY)=' | sed 's/^/export /')"
@@ -32,10 +23,6 @@ if locker_up; then
 fi
 
 echo "== the idle driver cannot be shadowed from ~/.local/bin"
-# hypridle drives every lock. The user manager's PATH includes ~/.local/bin,
-# so a unit that resolved the binary through PATH could be pointed at an
-# attacker-supplied stub by anything running in the session -- auto-lock
-# silently dead, unit still active. Requires the fix from issue #16.
 execline=$(systemctl --user cat hypridle.service 2>/dev/null | grep -E '^ExecStart=.' | tail -1)
 if printf '%s' "$execline" | grep -qE 'command -v|which '; then
     bad "hypridle.service resolves its binary through \$PATH: $execline"
@@ -69,10 +56,7 @@ rm -f "$HOME/.local/bin/hypridle"
 systemctl --user restart hypridle.service 2>/dev/null
 sleep 2
 
-echo "== lock the session the way a user does (loginctl -> hypridle lock_cmd)"
-# Must name the GRAPHICAL session: this script runs over ssh, and a bare
-# loginctl lock-session would lock the ssh session instead -- hypridle is
-# bound to the seat session and would never see it.
+echo "== lock the session the way any tool does (loginctl lock-session -> hypr-de-lock.service, and hypridle if it runs)"
 gsid=""
 for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do
     [ -n "$(loginctl show-session "$s" -p Seat --value 2>/dev/null)" ] || continue
@@ -96,20 +80,22 @@ echo "== which cgroup did the locker land in?"
 lpid=$(pgrep -u "$USER" -x vigil-lock | head -1)
 cg=$(cat "/proc/$lpid/cgroup" 2>/dev/null | head -1)
 echo "   $cg"
-if printf '%s' "$cg" | grep -q 'hypridle.service'; then
-    bad "locker is inside hypridle.service's cgroup (a hypridle restart will kill it)"
+if printf '%s' "$cg" | grep -qE 'hypridle\.service|hypr-de-lock\.service'; then
+    bad "locker is inside a lock requester's cgroup (restarting it would kill the locker)"
 else
-    ok "locker is outside hypridle.service's cgroup"
+    ok "locker is outside hypridle.service's and hypr-de-lock.service's cgroups"
 fi
 
-echo "== restart hypridle while the session is locked"
-systemctl --user restart hypridle.service 2>/dev/null
-sleep 3
-if locker_up; then
-    ok "locker survived the hypridle restart (session stays locked)"
-else
-    bad "locker was killed by the hypridle restart -- session stranded on the compositor's lock-died screen"
-fi
+for unit in hypridle.service hypr-de-lock.service; do
+    echo "== restart $unit while the session is locked"
+    systemctl --user restart "$unit" 2>/dev/null
+    sleep 3
+    if locker_up; then
+        ok "locker survived the $unit restart (session stays locked)"
+    else
+        bad "locker was killed by the $unit restart -- session stranded on the compositor's lock-died screen"
+    fi
+done
 
 echo "== cleanup: release the lock"
 pkill -u "$USER" -x vigil-lock 2>/dev/null

@@ -1,31 +1,28 @@
 # Maintainer: Mason Rhodes <mrhodesdev@gmail.com>
-# Split package: hypr-de (the DE) + hypr-de-gaming (optional gaming layer).
-# Runtime deps are generated from ../deps.toml — edit THAT file; CI
-# (packaging/gen-deps.sh check) gates drift against these arrays.
 pkgbase=hypr-de
 pkgname=('hypr-de' 'hypr-de-gaming')
-pkgver=0.2.29
+pkgver=0.2.39
 pkgrel=1
 pkgdesc="Alpha Hyprland config set (not ready)"
 arch=('any')
+options=('!debug')
 url="https://github.com/MasonRhodesDev/hypr-DE"
 license=('MIT')
 makedepends=('file')
-# check() drives the waybar colorpicker, which builds its JSON with jq.
-checkdepends=('jq')
+checkdepends=('jq' 'bubblewrap' 'procps-ng' 'util-linux')
 source=("$pkgbase-$pkgver.tar.gz::https://github.com/MasonRhodesDev/hypr-DE/archive/v$pkgver.tar.gz")
 sha256sums=('402afa6bd546b287d1491ad6cd665ea17b6a19d9f0468602b60528d2323be65c')
 
 _depends_main=(
   bluez bluez-obex bluez-utils brightnessctl bt-stale-bond-guard fuzzel gnome-keyring
-  gpu-screen-recorder grim gtk4 'hypridle>=0.1.8' 'hyprland>=0.56' hyprland-guiutils
+  gpu-screen-recorder grim gtk4 'hypridle>=0.1.8' 'hyprland>=0.57' hyprland-guiutils
   hyprland-qt-support hyprpicker hyprpolkitagent
-  hyprpwcenter hyprshutdown 'hyprstate>=2.5.0' dials jq kitty libadwaita
+  hyprpwcenter hyprshutdown 'hyprstate>=2.6.0' dials accountsservice jq kitty libadwaita
   libnotify lmtt 'logind-idle-control>=0.2.4' man-db matugen nautilus network-manager-applet
   neovim networkmanager noto-fonts overskride papirus-icon-theme pavucontrol pipewire
-  pipewire-alsa pipewire-pulse playerctl python python-dbus python-gobject
+  pipewire-alsa pipewire-pulse playerctl procps-ng python python-dbus python-gobject
   qt6ct slurp sni-watcher socat swappy swaybg swaync ttf-firacode-nerd
-  ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols udiskie uwsm 'vigil>=0.3.0' waybar
+  ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols udiskie util-linux uwsm 'vigil>=0.3.0' waybar
   'waybar-workspace-buttons>=1.1.2'
   wireplumber wl-clipboard xdg-desktop-portal xdg-desktop-portal-gtk
   xdg-desktop-portal-hyprland
@@ -33,10 +30,11 @@ _depends_main=(
 _depends_gaming=(python)
 
 build() {
-  cd "$srcdir"; cd "hypr-DE-$pkgver" 2>/dev/null || cd "$pkgbase-$pkgver"  # GH tarball vs CI snapshot prefix
+  cd "$srcdir"; cd "hypr-DE-$pkgver" 2>/dev/null || cd "$pkgbase-$pkgver"
   cp -a dist dist-build
   LIBEXECDIR=/usr/lib/hypr-de \
   WAYBAR_CFFI=/usr/lib/waybar/workspace_buttons.so \
+  SCENE_PLUGIN=/usr/lib/hypr-de/hypr-de-scene.so \
     ./packaging/substitute.sh dist-build
 }
 
@@ -44,8 +42,11 @@ check() {
   cd "$srcdir"; cd "hypr-DE-$pkgver" 2>/dev/null || cd "$pkgbase-$pkgver"
   ./packaging/gen-deps.sh check
   ./packaging/check-units.sh
+  export HYPR_DE_ALLOW_UNSEALED=1
   ./tests/lock-policy.sh
+  ./tests/hypridle-override.sh
   ./tests/command-construction.sh
+  ./tests/media-stream.sh
   ./tests/user-config-safety.sh
   ./tests/privacy-privilege.sh
   ./tests/installer-trust.sh
@@ -68,18 +69,13 @@ package_hypr-de() {
           'etc/greetd/vigil.toml')
   install=hypr-de.install
 
-  cd "$srcdir"; cd "hypr-DE-$pkgver" 2>/dev/null || cd "$pkgbase-$pkgver"  # GH tarball vs CI snapshot prefix
+  cd "$srcdir"; cd "hypr-DE-$pkgver" 2>/dev/null || cd "$pkgbase-$pkgver"
   LIBEXECDIR=/usr/lib/hypr-de \
     ./packaging/install.sh dist-build "$pkgdir" main
-  # lmtt modules under the generic system module dir
   install -d "$pkgdir/usr/share/lmtt/modules"
   install -Dm644 dist-build/lmtt/modules/*.toml -t "$pkgdir/usr/share/lmtt/modules/"
-  # pacman hook: reload live Hyprland sessions after the transaction so an
-  # upgrade cannot leave a stale "config has errors" banner on screen.
   install -Dm644 dist-build/pacman/95-hypr-de-reload.hook \
     "$pkgdir/usr/share/libalpm/hooks/95-hypr-de-reload.hook"
-  # Its own file: alpm's Exec is not repeatable, so a second Exec in 95
-  # would overwrite the reload rather than run alongside it.
   install -Dm644 dist-build/pacman/96-hypr-de-restart-units.hook \
     "$pkgdir/usr/share/libalpm/hooks/96-hypr-de-restart-units.hook"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/hypr-de/LICENSE"
@@ -90,7 +86,7 @@ package_hypr-de-gaming() {
   depends=('hypr-de' "${_depends_gaming[@]}")
   optdepends=('steam' 'gamemode')
 
-  cd "$srcdir"; cd "hypr-DE-$pkgver" 2>/dev/null || cd "$pkgbase-$pkgver"  # GH tarball vs CI snapshot prefix
+  cd "$srcdir"; cd "hypr-DE-$pkgver" 2>/dev/null || cd "$pkgbase-$pkgver"
   LIBEXECDIR=/usr/lib/hypr-de \
     ./packaging/install.sh dist-build "$pkgdir" gaming
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/hypr-de-gaming/LICENSE"

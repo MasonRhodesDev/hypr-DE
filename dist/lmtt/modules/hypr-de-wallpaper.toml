@@ -1,0 +1,7 @@
+name = "hypr-de-wallpaper"
+description = "hypr-DE wallpaper consumers (swaybg, hyprlock) follow the appearance registry"
+priority = 110
+
+[reload]
+command = "@LIBEXECDIR@/hypr-de-wallpaper-sync || true"
+timeout = 5000

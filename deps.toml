@@ -1,22 +1,17 @@
-# Declarative runtime-dependency manifest. THE source of truth for package
-# dependencies: packaging/gen-deps.sh renders these into the spec and PKGBUILD
-# and CI fails when they drift. Every entry names the component that needs it
-# so deps can be dropped when their component goes.
-
 [compositor]
-reason = "Hyprland Lua config API (hl.bind / hyprland.lua). Floor is 0.56: 0.55 has a fullscreen-vs-monitor-removal segfault (null monitor in CLayoutManager::recalculateMonitor, fixed upstream by the #14705 fullscreen refactor, first release v0.56.0). hyprland-git Provides hyprland= so a 0.56+ git build satisfies this."
-fedora = ["hyprland >= 0.56"]
-arch = ["hyprland>=0.56"]
+reason = "Hyprland Lua config API (hl.bind / hyprland.lua). Floor is 0.57: main.lua implements workspace zones with hl.get_active_workspace and hl.dispatch, and 0.56 segfaults when a layer surface unmaps while no real output is enabled (null active workspace in CWorkspace::isVisibleNotCovered via CInputManager::refocusLastWindow, fixed in v0.57.0). hyprland-git Provides hyprland= so a 0.57+ git build satisfies this."
+fedora = ["hyprland >= 0.57"]
+arch = ["hyprland>=0.57"]
 
 [lock-idle]
-reason = "vigil (vigil-lock lock_cmd / before_sleep_cmd), hypridle (idle policy in hypr/hypridle.conf); SUPER+L is loginctl lock-session which hypridle answers. Floor is vigil 0.3: lock-cmd.sh and hypridle.conf use --wait/--warn/--no-warn, which 0.2.x rejects — an unversioned dep let hypr-de 0.2.14 pair with vigil 0.2.16 and silently break idle/suspend locking. Floor is hypridle 0.1.8: the locked-screen listener needs per-listener condition_cmd/condition_retry (0.1.8) and ignore_inhibit (0.1.6); an older hypridle drops the unknown keys and would blank 30 s into any idle, locked or not."
-fedora = ["vigil >= 0.3.0", "hypridle >= 0.1.8"]
-arch = ["vigil>=0.3.0", "hypridle>=0.1.8"]
+reason = "vigil (vigil-lock lock_cmd / before_sleep_cmd), hypridle (idle policy in hypr/hypridle.conf); SUPER+L and the power menu run lock-cmd.sh directly; hypr-de-lock.service answers logind Lock and sleep without hypridle; it is a PyGObject listener (python3, python3-gobject). lock-cmd.sh serialises its fallbacks with flock (util-linux) and checks for a live locker with pgrep (procps-ng). Floor is vigil 0.3: lock-cmd.sh and hypridle.conf use --wait/--warn/--no-warn, which 0.2.x rejects. An unversioned dep let hypr-de 0.2.14 pair with vigil 0.2.16 and silently break idle/suspend locking. Floor is hypridle 0.1.8: the locked-screen listener needs per-listener condition_cmd/condition_retry (0.1.8) and ignore_inhibit (0.1.6); an older hypridle drops the unknown keys and would blank 30 s into any idle, locked or not."
+fedora = ["vigil >= 0.3.0", "hypridle >= 0.1.8", "python3", "python3-gobject", "/usr/bin/flock", "/usr/bin/pgrep"]
+arch = ["vigil>=0.3.0", "hypridle>=0.1.8", "python", "python-gobject", "util-linux", "procps-ng"]
 units = ["hypridle.service", "logind-idle-control.service", "logind-idle-control-tray.service"]
 
 [bar]
-reason = "waybar + CFFI workspace buttons module (waybar/config.jsonc). Floor 1.1.2: older modules click-dispatch the classic \"hyprctl dispatch workspace N\", which Hyprland with the Lua config parses as Lua and rejects, so workspace buttons silently do nothing. hyprland-workspace-zones: the workspace-zones compositor plugin (main.lua loads it from /usr/lib64/hyprland/plugins; zones keybinds error without it) — Fedora subpackage since 1.2.0, version-pinned to hyprland; on Arch the plugin ships inside waybar-workspace-buttons itself"
-fedora = ["waybar", "waybar-workspace-buttons >= 1.1.2", "hyprland-workspace-zones"]
+reason = "waybar + CFFI workspace buttons module (waybar/config.jsonc). Floor 1.1.2: older modules click-dispatch the classic \"hyprctl dispatch workspace N\", which Hyprland with the Lua config parses as Lua and rejects, so workspace buttons silently do nothing."
+fedora = ["waybar", "waybar-workspace-buttons >= 1.1.2"]
 arch = ["waybar", "waybar-workspace-buttons>=1.1.2"]
 units = ["waybar.service"]
 
@@ -72,9 +67,9 @@ fedora = ["pipewire", "wireplumber", "pipewire-pulseaudio", "pipewire-alsa", "pa
 arch = ["pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "pavucontrol", "hyprpwcenter"]
 
 [theming]
-reason = "lmtt renders all styles (SUPER+T, autostart); matugen palette extraction; hyprstate monitor profiles/power; dials settings app (displays/power/More); logind-idle-control; qt6ct (QT_QPA_PLATFORMTHEME); gnome-keyring (uwsm/env + greetd PAM) Floor is hyprstate 2.5.0: older hyprstate still runs its own locked-screen DPMS timer, a second blanker that re-blanks under the user's hands (hyprstate#24) Floor is logind-idle-control 0.2.4: it holds only a logind idle inhibitor below that, which hypridle cannot see (hypridle counts solely the inhibits taken through the org.freedesktop.ScreenSaver interface it serves), so the toggle failed to suppress the 180 s idle lock and the session locked with the inhibitor on"
-fedora = ["lmtt", "matugen", "hyprstate >= 2.5.0", "dials", "logind-idle-control >= 0.2.4", "qt6ct", "gnome-keyring"]
-arch = ["lmtt", "matugen", "hyprstate>=2.5.0", "dials", "logind-idle-control>=0.2.4", "qt6ct", "gnome-keyring"]
+reason = "lmtt renders all styles (SUPER+T, autostart); matugen palette extraction; hyprstate monitor profiles/power; dials settings app (displays/power/users/system/More; accountsservice backs its Users page); logind-idle-control; qt6ct (QT_QPA_PLATFORMTHEME); gnome-keyring (uwsm/env + greetd PAM) Floor is hyprstate 2.6.0: the hypridle idle-suspend listener requires the `hyprstate suspend request` verb (2.6.0) to reach the lid/idle Countdown; older hyprstate also ran its own locked-screen DPMS timer, a second blanker that re-blanked under the user's hands (hyprstate#24) Floor is logind-idle-control 0.2.4: it holds only a logind idle inhibitor below that, which hypridle cannot see (hypridle counts solely the inhibits taken through the org.freedesktop.ScreenSaver interface it serves), so the toggle failed to suppress the 180 s idle lock and the session locked with the inhibitor on"
+fedora = ["lmtt", "matugen", "hyprstate >= 2.6.0", "dials", "accountsservice", "logind-idle-control >= 0.2.4", "qt6ct", "gnome-keyring"]
+arch = ["lmtt", "matugen", "hyprstate>=2.6.0", "dials", "accountsservice", "logind-idle-control>=0.2.4", "qt6ct", "gnome-keyring"]
 
 [hypr-ecosystem]
 reason = "Official hyprwm extras the session needs: hyprshutdown (power-menu.sh), hyprland-guiutils (hyprland-dialog), hyprland-qt-support (QML for hyprpolkitagent/hyprpwcenter). Not listed: hyprlock (vigil), hyprpaper (swaybg), hyprlauncher (fuzzel), hyprshot (grim/slurp/swappy), hyprsunset (optional night light). hyprqt6engine and hyprsysteminfo are -git/unofficial only, not extra/COPR. NVIDIA drivers are never a dep — session env applies only if the nvidia module is already loaded."
@@ -107,6 +102,12 @@ reason = "hypr-de-gaming subpackage: bp-game-focus (hyprland socket events), ste
 subpackage = "gaming"
 fedora = ["python3"]
 arch = ["python"]
+
+[scene-plugin]
+reason = "hypr-de-scene package: Hyprland plugin that draws the boot scene from a session's first frame until the session's components have mapped what they declared, then fades it out. It is compiled against the Hyprland headers present at package build and stays idle, with a journal line, in any other Hyprland build until it is rebuilt. cairo and libdrm are the libraries it links, which rpm finds on its own. hyprland carries no version here and the main package never depends on this one: workspace-zones pinned its Hyprland, and with no port for a new release the pin held Hyprland back"
+subpackage = "scene"
+fedora = ["hyprland"]
+arch = ["cairo", "hyprland", "libdrm"]
 
 [optional-extras]
 reason = "not installed or started by default: wayland-voice-dictation (optional suite app), hyprsunset (night light via local.lua), satty (alt snip annotator). NVIDIA packages are never pulled — detect-and-env only."

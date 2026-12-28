@@ -1,0 +1,6 @@
+#!/bin/sh
+printf '%s\n' "$*" >> "$HYPRIDLE_LOG"
+if [ "${1:-}" = -c ] && [ -f "${2:-}" ]; then
+    cp "$2" "$HYPRIDLE_CONF_COPY"
+fi
+exit 0
