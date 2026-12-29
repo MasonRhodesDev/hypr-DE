@@ -100,7 +100,6 @@ namespace Scene {
         PINCH,
         TABLET_TIP,
         TABLET_BUTTON,
-        TABLET_PROXIMITY,
     };
 
     struct SPress {

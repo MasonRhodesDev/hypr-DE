@@ -223,13 +223,11 @@ std::string Scene::jsonString(std::string_view text) {
 }
 
 bool Scene::CPresses::begin(const SPress& press, bool taken) {
-    const bool PEN    = press.channel == eChannel::TABLET_TIP || press.channel == eChannel::TABLET_BUTTON;
-    const bool HIDDEN = taken || (PEN && held({eChannel::TABLET_PROXIMITY, press.device, 0}));
-    if (HIDDEN)
+    if (taken)
         m_taken.insert(press);
     else
         m_taken.erase(press);
-    return HIDDEN;
+    return taken;
 }
 
 bool Scene::CPresses::end(const SPress& press) {

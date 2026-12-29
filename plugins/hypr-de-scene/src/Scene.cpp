@@ -147,11 +147,10 @@ CScene::CScene(const SSettings& settings) : m_settings(settings) {
     holdPaired(events.input.touch.up, "touch", [](const auto& e) { return std::pair{SPress{eChannel::TOUCH, 0, e.touchID}, ePhase::END}; });
     holdPaired(events.input.touch.cancel, "touch", [](const auto& e) { return std::pair{SPress{eChannel::TOUCH, 0, e.touchID}, ePhase::END}; });
     holdPaired(events.input.touch.motion, "touch", [](const auto& e) { return std::pair{SPress{eChannel::TOUCH, 0, e.touchID}, ePhase::MOVE}; });
-    holdPaired(events.input.tablet.axis, "tablet", [](const auto& e) { return std::pair{SPress{eChannel::TABLET_PROXIMITY, toolID(e.tool), 0}, ePhase::MOVE}; });
+    holdInput(events.input.tablet.axis, "tablet");
     holdPaired(events.input.tablet.button, "tablet",
                [](const auto& e) { return std::pair{SPress{eChannel::TABLET_BUTTON, toolID(e.tool), e.button}, e.down ? ePhase::BEGIN : ePhase::END}; });
-    holdPaired(events.input.tablet.proximity, "tablet",
-               [](const auto& e) { return std::pair{SPress{eChannel::TABLET_PROXIMITY, toolID(e.tool), 0}, e.in ? ePhase::BEGIN : ePhase::END}; });
+    holdInput(events.input.tablet.proximity, "tablet");
     holdPaired(events.input.tablet.tip, "tablet", [](const auto& e) { return std::pair{SPress{eChannel::TABLET_TIP, toolID(e.tool), 0}, e.in ? ePhase::BEGIN : ePhase::END}; });
     holdPaired(events.gesture.swipe.begin, "gesture", [](const auto&) { return std::pair{SPress{eChannel::SWIPE}, ePhase::BEGIN}; });
     holdPaired(events.gesture.swipe.update, "gesture", [](const auto&) { return std::pair{SPress{eChannel::SWIPE}, ePhase::MOVE}; });
