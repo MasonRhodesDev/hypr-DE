@@ -399,7 +399,7 @@ recover_crashed_lock() {
             compositor_locked
             case $? in
                 0) crashed_at_entry=1 ;;
-                1) return 2 ;;
+                1) crashed_at_entry=0; return 2 ;;
                 *) ;;
             esac
         fi
