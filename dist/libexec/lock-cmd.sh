@@ -476,8 +476,6 @@ watch_lockers() {
     done
 }
 
-# The listener runs this once it has killed a lock request that outlived its deadline. A live locker
-# on a compositor that is locked, or gives no answer, is the lock; anything else gets the failsafe.
 relaunched_instance() {
     relaunched=
     own_uid=$(id -u)
