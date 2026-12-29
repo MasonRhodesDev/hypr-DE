@@ -140,6 +140,7 @@ existing snapshot/rollback tooling covers them.
 | Bar / notification styles | shadow the shipped lmtt module: copy from `/usr/share/lmtt/modules/hypr-de-*.toml` to `~/.config/lmtt/modules/` and edit |
 | Idle timeouts (lock, blank, suspend) | `~/.config/hypr-de/hypridle.conf`, one `$lock_timeout = 600` style line per knob (see below) |
 | Unit behavior | systemd user drop-ins (`systemctl --user edit waybar.service`) |
+| Automatic Bluetooth re-pairing (Arch, off) | `systemctl --user edit bt-stale-bond-guard.service`, add `[Service]` and `Environment=BT_GUARD_NO_REPAIR=0`, then restart the unit. For 10 minutes after the guard removes a stale pairing, it then pairs and trusts any device that shows the same address |
 | Per-app notification click recovery | plugins in `~/.config/hypr-de/notify-plugins/<app>.sh` |
 | Lock-failure behavior | `/etc/hypr-de/lock.conf`, root-owned (see below) |
 
