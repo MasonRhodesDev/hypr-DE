@@ -86,6 +86,8 @@ jobs:
         run: ./tests/power-menu-exit.sh
       - name: Lock policy routing
         run: ./tests/lock-policy.sh
+      - name: The idle warning comes from a root-owned lock.conf
+        run: ./tests/lock-idle-warning.sh
       - name: A logind Lock request locks the session without hypridle
         run: |
           sudo apt-get install -y dbus-daemon python3-gi

@@ -133,7 +133,9 @@ for t in "$@"; do
             HOME="$log/home" LANG=C.UTF-8 TERM="${TERM:-dumb}" \
             PYTHONPYCACHEPREFIX="$log/pycache" HYPR_DE_SEALED=build-root "${named[@]}" "$t")
     else
-        sandbox "$t"
+        identity=()
+        grep -qxF '# tests/run: uid 0' "$t" && identity=(--uid 0 --gid 0)
+        sandbox "${identity[@]}" "$t"
     fi
     rc=$?
     if [ -s "$log/hits" ]; then

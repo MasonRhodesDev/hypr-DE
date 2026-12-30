@@ -573,6 +573,7 @@ shell	tests/installer-trust.sh	SC2312	54456abb02edd2d3	1	[ "$(cat "$work/rc")" !
 shell	tests/installer-trust.sh	SC2312	d7dba9c53c2e4e2a	1	[ "$(cat "$work/rc")" = 0 ] && ok "success exits 0" || bad "success exited non-zero"
 shell	tests/installer-trust.sh	SC2329	4174805299016d20	1	emit() { echo x >> "$attempts" printf '%s\n' "$2" return "$1" }
 shell	tests/installer-trust.sh	SC2329	bd107799afb6e32a	1	fetch() { cp "$fixture" "$2"; }
+shell	tests/lock-idle-warning.sh	SC2292	c825131a023e12e6	3	[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
 shell	tests/lock-listener.sh	SC2015	05fe5b6b3cd21866	1	[ "$(locks)" = 4 ] && ok "sleep during a running lock joins it instead of starting another" || bad "sleep started a second lock-cmd.sh"
 shell	tests/lock-listener.sh	SC2015	0ec2c6db007aa1c1	1	wait_for '[ "$(locks)" = 6 ]' && ok "without XDG_SESSION_ID it follows the user's graphical session" || bad "no lock without XDG_SESSION_ID"
 shell	tests/lock-listener.sh	SC2015	1daaae8cf3c4f5e3	1	wait_for '[ "$(locks)" = 2 ]' && ok "a Lock after the first lock finished runs lock-cmd.sh again" || bad "a later Lock was dropped"
