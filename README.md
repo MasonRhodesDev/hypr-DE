@@ -265,15 +265,16 @@ holds the lock: a hypridle listener that blanks 30 s after input stops,
 gated on `hyprctl locked` (`condition_cmd=session-locked.sh`) by both its
 condition and its on-timeout.
 
-**Your own idle inhibitor keeps a locked screen lit; an app's does not.**
-hypridle counts three kinds — the deliberate `logind-idle-control` toggle,
-the freedesktop `org.freedesktop.ScreenSaver` D-Bus API, and Wayland surface
-inhibitors that video players, browsers and call apps set silently. Honouring
-all three would let a paused video nobody remembers keep a locked screen lit
-all night with no visible cause, so the listener ignores the accounting
-wholesale and `session-locked.sh` re-admits only the toggle you set yourself.
-Locking on purpose releases that toggle, so a deliberate lock still goes
-dark.
+**No idle inhibitor keeps a locked screen lit.** hypridle counts three kinds:
+the `logind-idle-control` toggle, the freedesktop `org.freedesktop.ScreenSaver`
+D-Bus API, and Wayland surface inhibitors that video players, browsers and
+call apps set silently. The listener ignores all of them, because a paused
+video nobody remembers would otherwise keep a locked screen lit all night with
+no visible cause. While the session is unlocked, an inhibitor stops the idle
+lock. Locking on purpose, and locking before sleep, turns the toggle off, so
+the session locks on idle again after you unlock it. If that fails, the
+journal says why.
+
 Because it is input-driven, waking a locked screen never re-blanks it under
 your hands — with hyprstate ≥ 2.5.0, which no longer blanks at all (older
 hyprstate still runs its own 30 s timer; the package floors it). A session
