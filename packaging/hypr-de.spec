@@ -1,5 +1,5 @@
 Name:           hypr-de
-Version:        0.2.39
+Version:        0.2.40
 Release:        1%{?dist}
 Summary:        Alpha Hyprland config set (not ready)
 
@@ -218,6 +218,33 @@ systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 |
 %{_prefix}/lib/environment.d/70-hypr-de-gaming.conf
 
 %changelog
+* Wed Dec 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.40-1
+- Super+L and the power menu's Lock lock the session with or without
+  hypridle. hypr-de-lock.service answers loginctl lock-session and locks
+  before sleep. The locker logs to the journal.
+- A crashed lock screen is recovered more strictly. When neither hyprctl
+  nor pgrep can tell whether the session is locked, a lock request locks
+  it, or ends the session with the default failsafe.
+- The idle warning is set by idle_warning in /etc/hypr-de/lock.conf.
+  VIGIL_IDLE_WARNING_SECONDS no longer has an effect.
+- hypridle turns the screens back on through a script with a fixed PATH.
+- Login is faster: uwsm's settle pause is gone and its environment check
+  runs every 10 ms.
+- A failed desktop portal is repaired at once, at most 3 times in 10
+  minutes. wayland-env-guard.timer is gone.
+- Arch: bt-stale-bond-guard is a dependency. It removes a Bluetooth pairing
+  that the device has lost. Automatic pairing is off by default. Run
+  hypr-de-setup once after the upgrade to enable it, and restart a guard
+  that is already running.
+- Fedora: waybar loads the workspace buttons from /usr/lib64.
+- Steam's Friends List floats. Big Picture focus replaces Steam's wrapper
+  in one step and recognises games by the exact SteamLaunch argument.
+- The helpers that run after an upgrade look at no more than 8 Hyprland
+  sockets per user, so one user cannot hold up the upgrade.
+- main.lua can load the optional boot scene plugin from hypr-de-scene. That
+  package is not in the repositories yet; the README says how to build it.
+- When a lock cannot turn off the idle control toggle, the journal says why.
+
 * Tue Nov 10 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.39-1
 - Workspace zones are plain Lua in main.lua and no longer need the
   workspace-zones compositor plugin. The plugin was built against

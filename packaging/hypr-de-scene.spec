@@ -1,5 +1,5 @@
 Name:           hypr-de-scene
-Version:        0.2.39
+Version:        0.2.40
 Release:        1%{?dist}
 Summary:        Hyprland plugin that keeps the boot scene on screen from a session's first frame
 
@@ -66,5 +66,13 @@ export HYPR_DE_ALLOW_UNSEALED=1
 %{_prefix}/lib/systemd/user/waybar.service.d/hypr-de-scene.conf
 
 %changelog
+* Wed Dec 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.40-1
+- The boot scene is drawn into Hyprland's first frames and lifts when the
+  layers the session declares, such as the bar, are on screen.
+- A loader checks the plugin first, so a renamed Hyprland symbol skips the
+  scene without a notification.
+- A mouse button, touch or pen press that the scene took keeps its release
+  after the fade.
+
 * Thu Nov 19 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.39-1
 - Initial package
