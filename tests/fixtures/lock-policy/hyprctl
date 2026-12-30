@@ -1,4 +1,11 @@
 #!/bin/sh
+if [ -n "${LOCK_POLICY_HYPRCTL_LIVE:-}" ] && [ "${HYPRLAND_INSTANCE_SIGNATURE:-}" = "${LOCK_POLICY_HYPRCTL_LIVE:-}" ]; then
+    LOCK_POLICY_HYPRCTL_GONE=
+fi
+if [ "${1:-}" = locked ] && [ -n "${LOCK_POLICY_HYPRCTL_STALLS:-}" ] && [ -s "${LOCK_POLICY_HYPRCTL_STALLS:-}" ]; then
+    sed -i 1d "${LOCK_POLICY_HYPRCTL_STALLS:-}"
+    sleep 4
+fi
 case "${1:-}" in
     locked|getoption)
         if [ -n "${LOCK_POLICY_HYPRCTL_GONE:-}" ] && [ -e "$LOCK_POLICY_HYPRCTL_GONE" ]; then
