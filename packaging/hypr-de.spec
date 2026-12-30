@@ -1,5 +1,5 @@
 Name:           hypr-de
-Version:        0.2.40
+Version:        0.2.41
 Release:        1%{?dist}
 Summary:        Alpha Hyprland config set (not ready)
 
@@ -218,6 +218,12 @@ systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 |
 %{_prefix}/lib/environment.d/70-hypr-de-gaming.conf
 
 %changelog
+* Wed Dec 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.41-1
+- The package builds for Fedora again. The COPR build of 0.2.40 stopped in
+  the test runner, so Fedora goes from 0.2.39 to this version. All changes
+  of 0.2.40 below are new there, also the cases in which a session ends.
+- The installed files are the same as in 0.2.40.
+
 * Wed Dec 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.40-1
 - Super+L and the power menu's Lock lock the session with or without
   hypridle. hypr-de-lock.service answers loginctl lock-session and locks

@@ -1,6 +1,6 @@
 # Maintainer: Mason Rhodes <mrhodesdev@gmail.com>
 pkgname=hypr-de-scene
-pkgver=0.2.40
+pkgver=0.2.41
 pkgrel=1
 pkgdesc="Hyprland plugin that keeps the boot scene on screen from a session's first frame"
 arch=('x86_64')
