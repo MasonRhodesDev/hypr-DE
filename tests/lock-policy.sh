@@ -949,6 +949,20 @@ done
 mk_lock
 echo "a hyprctl that answers unlocked only after the respawns or the fallbacks ends the crash rules before the failsafe"
 
+mk_lock '' terminate '' 0 2
+printf 'stall\n%.0s' 1 2 3 4 5 6 > "$stalls"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+assert_marker no
+rm -f "$stalls"
+mk_lock
+echo "with restore off, a hyprctl that answers unlocked only on the third round still locks instead of reaching the failsafe"
+
 start_holder wayland-other
 rm -f "$marker" "$respawns"
 : > "$LOCK_POLICY_LOG"
