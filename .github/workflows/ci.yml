@@ -45,6 +45,8 @@ jobs:
           done
           exit "$bad"
 
+      - name: The test runner runs unsealed only where the whole sandbox cannot start
+        run: ./tests/sealed-runner.sh
       - name: Installer trust behaviour
         run: ./tests/installer-trust.sh
       - name: Scene plugin places the logo where scene.py does
