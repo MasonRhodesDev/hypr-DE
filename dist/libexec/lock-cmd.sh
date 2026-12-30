@@ -27,6 +27,7 @@ fallback_lock_file="$runtime_dir/hypr-de-lock.lock"
 respawn_log="$runtime_dir/hypr-de-lock-respawns"
 watch_lock_file="$runtime_dir/hypr-de-lock-watch-$(printf '%s' "${WAYLAND_DISPLAY:-}" | tr -c 'A-Za-z0-9._-' '_').lock"
 crashed_at_entry=0
+started_locker=0
 pgrep_timeout=$PGREP_TIMEOUT
 
 journal_ok() { [ -S "$JOURNAL_SOCKET" ] && command -v systemd-cat >/dev/null 2>&1; }
@@ -223,6 +224,7 @@ locked_within() {
 # vigil-lock --wait returns once the lock is up; its locker daemon has its own session, so the
 # timeout ends only the wait, never the lock.
 lock() {
+    started_locker=1
     bound=$1
     shift
     wrapped=0
@@ -279,6 +281,7 @@ fallback_lock() {
                 # shellcheck disable=SC2086  # deliberate: entry is a command line
                 set -- ${entry%&}
                 [ "$#" -gt 0 ] && command -v "$1" >/dev/null 2>&1 || continue
+                started_locker=1
                 if journal_ok; then
                     systemd-cat -t "$1" "$@" 8>&- 9>&- &
                 else
@@ -298,6 +301,7 @@ fallback_lock() {
                 # shellcheck disable=SC2086  # deliberate: entry is a command line
                 set -- $entry
                 [ "$#" -gt 0 ] && command -v "$1" >/dev/null 2>&1 || continue
+                started_locker=1
                 fallback_status=1
                 if journal_ok; then
                     bounded "$1" systemd-cat -t "$1" "$@"
@@ -383,12 +387,19 @@ serialised() {
     fi
 }
 
-unlocked_after_no_answer() {
+settled_after_no_answer() {
     [ "$crashed_at_entry" = 2 ] || return 1
     compositor_locked
     case $? in
-        0) crashed_at_entry=1; return 1 ;;
-        1) crashed_at_entry=0; return 0 ;;
+        0)
+            if [ "$started_locker" = 0 ] && locker_alive; then
+                log "hyprctl now answers that the session is locked, and pgrep does not show that its locker is gone; leaving the lock alone"
+                return 0
+            fi
+            crashed_at_entry=1
+            return 1
+            ;;
+        1) crashed_at_entry=0; return 2 ;;
         *) return 1 ;;
     esac
 }
@@ -427,6 +438,7 @@ claim_respawn() {
 # hand that to whoever is at the keyboard.
 # Returns 0 when a locker holds the lock, 1 after the failsafe, 2 when the compositor is not locked.
 recover_crashed_lock() {
+    started_locker=0
     compositor_locked
     compositor=$?
     if [ "$compositor" -eq 0 ] && locker_alive; then
@@ -445,11 +457,9 @@ recover_crashed_lock() {
             ;;
     esac
     if restore_off; then
-        unlocked_after_no_answer && return 2
-        if [ "$compositor" -eq 2 ] && [ "$crashed_at_entry" = 1 ] && locker_alive; then
-            log "hyprctl now answers that the session is locked, and pgrep does not show that its locker is gone; leaving the lock alone"
-            return 0
-        fi
+        settled_after_no_answer
+        settled=$?
+        [ "$settled" -eq 1 ] || return "$settled"
         log "misc:allow_session_lock_restore is off in the Hyprland config, so no locker can take over the crashed lock screen"
         fail_closed
         return 1
@@ -468,12 +478,16 @@ recover_crashed_lock() {
         log "the respawned vigil-lock exited $status without taking the lock"
     done
     log "vigil-lock could not take over the crashed lock screen within $RESPAWN_MAX attempts in ${RESPAWN_WINDOW}s"
-    unlocked_after_no_answer && return 2
+    settled_after_no_answer
+    settled=$?
+    [ "$settled" -eq 1 ] || return "$settled"
     if fallback_lock; then
         rm -f "$fail_marker" 2>/dev/null || true
         return 0
     fi
-    unlocked_after_no_answer && return 2
+    settled_after_no_answer
+    settled=$?
+    [ "$settled" -eq 1 ] || return "$settled"
     fail_closed
     return 1
 }

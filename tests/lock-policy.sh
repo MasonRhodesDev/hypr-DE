@@ -974,32 +974,44 @@ fi
 exec "$fixtures/pgrep" "\$@"
 FAILING
 chmod +x "$work/failing-twice/pgrep"
-for listing in never none-later none; do
-    mk_lock '' terminate '' 0 2
-    printf 'stall\n%.0s' 1 2 3 4 5 6 > "$stalls"
-    : > "$pgrep_fails"
-    want_status=1
-    want_log='loginctl:terminate-session 7'
-    case $listing in
-        never)
-            printf 'fail\n%.0s' 1 2 3 4 5 6 > "$pgrep_fails"
-            want_status=0
-            want_log='logind-idle-control:disable
-hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })' ;;
-        none-later) printf 'fail\n%.0s' 1 2 > "$pgrep_fails" ;;
-        *) ;;
-    esac
+kept='logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+ended='loginctl:terminate-session 7'
+while read -r restore_setting budget fallback silent_asks pgrep_failures want_status want_log; do
+    mk_lock "${fallback#-}" terminate '' 0 2
+    yes stall | head -n "$silent_asks" > "$stalls"
+    yes fail | head -n "$pgrep_failures" > "$pgrep_fails"
     rm -f "$marker" "$respawns"
+    if [ "$budget" = used ]; then
+        read -r uptime _ < /proc/uptime
+        printf '%s\n' "${uptime%.*}" "${uptime%.*}" "${uptime%.*}" > "$respawns"
+    fi
+    case $want_log in
+        kept) want_log=$kept ;;
+        fallback) want_log="swaylock:
+swaylock:
+$ended" ;;
+        *) want_log=$ended ;;
+    esac
     : > "$LOCK_POLICY_LOG"
-    LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false LOCK_POLICY_COMPOSITOR_LOCKED=true \
-        LOCK_POLICY_EXTRA_PATH="$work/failing-twice" run_lock
+    LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=$restore_setting LOCK_POLICY_COMPOSITOR_LOCKED=true \
+        LOCK_POLICY_SWAYLOCK_STATUS=1 LOCK_POLICY_EXTRA_PATH="$work/failing-twice:$fallback_fixtures" run_lock
     assert_status "$want_status"
     assert_log "$want_log"
-    [ ! -s "$stalls" ] || { echo "hyprctl was not asked a third round, so the case proves nothing" >&2; exit 1; }
-    rm -f "$stalls" "$pgrep_fails" "$marker"
-done
+    [ ! -s "$stalls" ] || { echo "hyprctl was not asked often enough, so the case proves nothing" >&2; exit 1; }
+    rm -f "$stalls" "$pgrep_fails" "$marker" "$respawns"
+done <<'LATE_ANSWERS'
+false free - 6 20 0 kept
+false free - 6 2 1 ended
+false free - 6 0 1 ended
+false free - 9 20 1 ended
+true used - 6 20 0 kept
+true used - 6 2 1 ended
+true used - 9 20 0 kept
+true used swaylock 9 20 1 fallback
+LATE_ANSWERS
 mk_lock
-echo "with restore off, a lock that hyprctl confirms only on the third round is left alone while pgrep cannot tell, and reaches the failsafe once pgrep lists no locker"
+echo "a lock that hyprctl confirms late is left alone while pgrep cannot tell and the run has started no locker, with restore off or the respawns used up; it reaches the failsafe once pgrep lists no locker or a fallback was refused"
 
 start_holder wayland-other
 rm -f "$marker" "$respawns"
