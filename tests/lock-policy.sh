@@ -252,7 +252,7 @@ assert_log 'vigil-lock:--wait --warn 10'
 : > "$work/stderr"
 LOCK_POLICY_INHIBIT_STATUS=1 LOCK_POLICY_INHIBIT_STDERR='Error: Failed to disable idle inhibitor' run_lock
 assert_status 0
-grep -q 'could not release the idle inhibitor (Error: Failed to disable idle inhibitor)' "$work/stderr" || {
+grep -q 'could not release the idle inhibitor (Error: Failed to disable idle inhibitor); after an unlock the session may not lock on idle' "$work/stderr" || {
     echo "a failed idle inhibitor release must log the CLI's own error" >&2; cat "$work/stderr" >&2; exit 1; }
 
 : > "$LOCK_POLICY_LOG"

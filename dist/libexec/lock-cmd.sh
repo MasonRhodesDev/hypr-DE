@@ -54,7 +54,7 @@ release_idle_inhibitor() {
     esac
     [ "$release_status" -ne 124 ] || release_error="no answer within 2s"
     release_error=$(printf '%s' "${release_error:-exit $release_status}" | tr -s '\n' ' ')
-    log "could not release the idle inhibitor ($release_error); the locked screen may stay lit"
+    log "could not release the idle inhibitor ($release_error); after an unlock the session may not lock on idle"
     return 0
 }
 
