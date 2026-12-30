@@ -963,6 +963,44 @@ rm -f "$stalls"
 mk_lock
 echo "with restore off, a hyprctl that answers unlocked only on the third round still locks instead of reaching the failsafe"
 
+mkdir -p "$work/failing-twice"
+pgrep_fails="$work/pgrep-fails"
+cat > "$work/failing-twice/pgrep" <<FAILING
+#!/bin/sh
+if [ -s "$pgrep_fails" ]; then
+    sed -i 1d "$pgrep_fails"
+    exit 2
+fi
+exec "$fixtures/pgrep" "\$@"
+FAILING
+chmod +x "$work/failing-twice/pgrep"
+for listing in never none-later none; do
+    mk_lock '' terminate '' 0 2
+    printf 'stall\n%.0s' 1 2 3 4 5 6 > "$stalls"
+    : > "$pgrep_fails"
+    want_status=1
+    want_log='loginctl:terminate-session 7'
+    case $listing in
+        never)
+            printf 'fail\n%.0s' 1 2 3 4 5 6 > "$pgrep_fails"
+            want_status=0
+            want_log='logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })' ;;
+        none-later) printf 'fail\n%.0s' 1 2 > "$pgrep_fails" ;;
+        *) ;;
+    esac
+    rm -f "$marker" "$respawns"
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false LOCK_POLICY_COMPOSITOR_LOCKED=true \
+        LOCK_POLICY_EXTRA_PATH="$work/failing-twice" run_lock
+    assert_status "$want_status"
+    assert_log "$want_log"
+    [ ! -s "$stalls" ] || { echo "hyprctl was not asked a third round, so the case proves nothing" >&2; exit 1; }
+    rm -f "$stalls" "$pgrep_fails" "$marker"
+done
+mk_lock
+echo "with restore off, a lock that hyprctl confirms only on the third round is left alone while pgrep cannot tell, and reaches the failsafe once pgrep lists no locker"
+
 start_holder wayland-other
 rm -f "$marker" "$respawns"
 : > "$LOCK_POLICY_LOG"

@@ -446,6 +446,10 @@ recover_crashed_lock() {
     esac
     if restore_off; then
         unlocked_after_no_answer && return 2
+        if [ "$compositor" -eq 2 ] && [ "$crashed_at_entry" = 1 ] && locker_alive; then
+            log "hyprctl now answers that the session is locked, and pgrep does not show that its locker is gone; leaving the lock alone"
+            return 0
+        fi
         log "misc:allow_session_lock_restore is off in the Hyprland config, so no locker can take over the crashed lock screen"
         fail_closed
         return 1
