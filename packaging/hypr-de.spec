@@ -1,5 +1,5 @@
 Name:           hypr-de
-Version:        0.2.39
+Version:        0.2.40
 Release:        1%{?dist}
 Summary:        Alpha Hyprland config set (not ready)
 
@@ -218,6 +218,72 @@ systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 |
 %{_prefix}/lib/environment.d/70-hypr-de-gaming.conf
 
 %changelog
+* Wed Dec 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.40-1
+- Super+L and the power menu's Lock lock the session with or without
+  hypridle. hypr-de-lock.service answers loginctl lock-session and locks
+  before sleep. The locker logs to the journal.
+- A crashed lock screen is now restarted by itself. Before, the session
+  stayed on Hyprland's lock-dead screen.
+- WARNING: with the default failsafe the session ends when no lock screen
+  confirms the lock, and unsaved work is lost then. 0.2.39 did this only
+  when a lock request found no locker that could lock, and it waited for a
+  slow one without a limit. The session now also ends in these cases:
+  - A lock request (Super+L, power menu, idle, sleep, logind) gets no
+    confirmed lock. vigil-lock has 10 seconds and one retry, so a lock
+    screen that is only slow ends the session after about 23 seconds. An
+    idle lock gets its warning time on top. Another installed locker that
+    is tried after that has 10 seconds too.
+  - vigil-lock or your other locker is installed outside /usr/local/bin,
+    /usr/bin and /bin. It is no longer found.
+  - The lock screen crashes and does not come back: 3 restarts within 30
+    seconds failed or crashed again, and no other installed locker took
+    over. A fallbacks entry that ends in &, such as hyprlock, does not
+    count here. This needs no lock request.
+  - The lock screen crashes and your Hyprland config sets
+    misc:allow_session_lock_restore = false. No restart is tried.
+  - Hyprland does not answer and no live lock screen is found, at a lock
+    request or right after an unlock. vigil-lock is then started as after a
+    crash. If no lock screen confirms the lock, the session ends after about
+    half a minute to a minute and a half. When the process list does not
+    answer either, a lock request can end a session whose lock screen still
+    works.
+  - A lock request from logind, also the one before sleep, takes longer
+    than 120 seconds, and then no live lock screen holds the lock or
+    neither Hyprland nor the process list answers. If Hyprland was
+    relaunched meanwhile, the new one must confirm the lock.
+- A lock screen other than vigil-lock, swaylock, gtklock, hyprlock and
+  waylock counts as crashed at the next lock request, unless fallbacks in
+  /etc/hypr-de/lock.conf lists it. vigil-lock then replaces it, or the
+  session ends as after a crash.
+- To keep the session in all these cases, set failsafe = warn in
+  /etc/hypr-de/lock.conf. Root must own the file, nobody else may write it,
+  and your user must be able to read it, so use mode 644. After a crash the
+  session then stays locked with nothing to unlock it, so recover from a
+  TTY. After a failed lock request it stays open and unlocked, also when
+  the machine then sleeps and wakes. When Hyprland does not answer, it can
+  be either. A notification says which case it is.
+- The idle warning is set by idle_warning in /etc/hypr-de/lock.conf, a
+  whole number of seconds from 0 to 60.
+  VIGIL_IDLE_WARNING_SECONDS no longer has an effect.
+- hypridle turns the screens back on through a script with a fixed PATH.
+- Login is faster: uwsm's settle pause is gone and its environment check
+  runs every 10 ms in the first 2 seconds.
+- A failed desktop portal is repaired at once, at most 3 times in 10
+  minutes for each portal. wayland-env-guard.timer is gone.
+- Arch: bt-stale-bond-guard is a dependency. It removes a Bluetooth pairing
+  that the device has lost. Run hypr-de-setup once after the upgrade to
+  enable the guard. Automatic pairing stays off by default. A guard that
+  already runs keeps its old setting until you restart it.
+- Fedora: waybar loads the workspace buttons from /usr/lib64.
+- Steam's Friends List floats. Big Picture focus replaces Steam's wrapper
+  in one step and recognises games by the exact SteamLaunch argument.
+- The helpers that run after an upgrade look at no more than 8 Hyprland
+  sockets per user, so one user cannot hold up the upgrade.
+- local.lua.example shows how to load the optional boot scene plugin from
+  hypr-de-scene. That package is not in the repositories yet; the README
+  says how to build it.
+- When a lock cannot turn off the idle control toggle, the journal says why.
+
 * Tue Nov 10 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.39-1
 - Workspace zones are plain Lua in main.lua and no longer need the
   workspace-zones compositor plugin. The plugin was built against
