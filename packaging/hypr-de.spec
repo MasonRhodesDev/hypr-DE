@@ -222,27 +222,42 @@ systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 |
 - Super+L and the power menu's Lock lock the session with or without
   hypridle. hypr-de-lock.service answers loginctl lock-session and locks
   before sleep. The locker logs to the journal.
-- A crashed lock screen is recovered more strictly. When neither hyprctl
-  nor pgrep can tell whether the session is locked, a lock request locks
-  it, or ends the session with the default failsafe.
-- The idle warning is set by idle_warning in /etc/hypr-de/lock.conf.
+- A crashed lock screen is now restarted by itself. Before, the session
+  stayed on Hyprland's lock-dead screen.
+- WARNING: with the default failsafe the session can now end in new cases,
+  and unsaved work is lost then. It ends when the lock screen crashes and
+  neither 3 restarts within 30 seconds nor another installed locker brings
+  it back, when it crashes while your Hyprland config sets
+  misc:allow_session_lock_restore = false, when a lock request from logind
+  takes longer than 120 seconds and no locker holds the lock, and when
+  neither hyprctl nor pgrep answers and no locker can confirm the lock,
+  even if the lock screen still works. As before, it also ends when no
+  locker can lock the session.
+- To keep the session in all these cases, set failsafe = warn in
+  /etc/hypr-de/lock.conf. Root must own the file and nobody else may write
+  it. After a crash the session then stays locked with nothing to unlock
+  it, so recover from a TTY. After a failed lock request it stays open and
+  unlocked, with a notification.
+- The idle warning is set by idle_warning in /etc/hypr-de/lock.conf, a
+  whole number of seconds from 0 to 60.
   VIGIL_IDLE_WARNING_SECONDS no longer has an effect.
 - hypridle turns the screens back on through a script with a fixed PATH.
 - Login is faster: uwsm's settle pause is gone and its environment check
   runs every 10 ms.
 - A failed desktop portal is repaired at once, at most 3 times in 10
-  minutes. wayland-env-guard.timer is gone.
+  minutes for each portal. wayland-env-guard.timer is gone.
 - Arch: bt-stale-bond-guard is a dependency. It removes a Bluetooth pairing
-  that the device has lost. Automatic pairing is off by default. Run
-  hypr-de-setup once after the upgrade to enable it, and restart a guard
-  that is already running.
+  that the device has lost. Run hypr-de-setup once after the upgrade to
+  enable the guard. Automatic pairing stays off by default. A guard that
+  already runs keeps its old setting until you restart it.
 - Fedora: waybar loads the workspace buttons from /usr/lib64.
 - Steam's Friends List floats. Big Picture focus replaces Steam's wrapper
   in one step and recognises games by the exact SteamLaunch argument.
 - The helpers that run after an upgrade look at no more than 8 Hyprland
   sockets per user, so one user cannot hold up the upgrade.
-- main.lua can load the optional boot scene plugin from hypr-de-scene. That
-  package is not in the repositories yet; the README says how to build it.
+- local.lua.example shows how to load the optional boot scene plugin from
+  hypr-de-scene. That package is not in the repositories yet; the README
+  says how to build it.
 - When a lock cannot turn off the idle control toggle, the journal says why.
 
 * Tue Nov 10 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.39-1
