@@ -8,9 +8,6 @@ from gi.repository import Gio, GLib
 LOCK_CMD = "@LIBEXECDIR@/lock-cmd.sh"
 # Like lock-cmd.sh, run nothing from a directory the session's environment can choose.
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
-# Above lock-cmd.sh's bounded worst case (88 s measured on a crashed screen with no answer from
-# hyprctl, a contended flock and a vigil-lock that never confirms; about 101 s computed), so only a run
-# stuck in an unbounded step, a foreground fallback or loginctl, is killed. Its failsafe then runs.
 LOCK_DEADLINE_SECONDS = 120
 BIND_RETRY_SECONDS = 2
 # The unit lists this in RestartPreventExitStatus=, so only "not Hyprland" stops the restarts.

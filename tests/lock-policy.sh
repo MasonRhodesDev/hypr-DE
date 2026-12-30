@@ -63,7 +63,8 @@ mk_lock() {
         -e "s|^LOCK_TIMEOUT=.*|LOCK_TIMEOUT=${6:-$slow_bound}|" \
         -e "s|^FALLBACK_WAIT=.*|FALLBACK_WAIT=$slow_bound|" \
         -e "s|^RESPAWN_WINDOW=.*|RESPAWN_WINDOW=$slow_bound|" \
-        -e "s|timeout 2 pgrep|timeout $slow_bound pgrep|" \
+        -e "s|^PGREP_TIMEOUT=.*|PGREP_TIMEOUT=$slow_bound|" \
+        -e "s|^PGREP_RETRY_TIMEOUT=.*|PGREP_RETRY_TIMEOUT=$slow_bound|" \
         -e "s|timeout 2 hyprctl|timeout ${5:-$slow_bound} hyprctl|g" \
         -e "s|timeout 2 logind-idle-control|timeout ${5:-$slow_bound} logind-idle-control|" \
         -e "s|timeout 5 |timeout $slow_bound |g" \
@@ -72,7 +73,8 @@ mk_lock() {
         "$src" > "$work/lock-cmd.sh"
     grep -q "^PATH=.*$fixtures" "$work/lock-cmd.sh" || {
         echo "the PATH pin rewrite did not take; the cases below would run real commands" >&2; exit 1; }
-    if ! grep -q "timeout $slow_bound pgrep" "$work/lock-cmd.sh" \
+    if ! grep -q "^PGREP_TIMEOUT=$slow_bound$" "$work/lock-cmd.sh" \
+        || ! grep -q "^PGREP_RETRY_TIMEOUT=$slow_bound$" "$work/lock-cmd.sh" \
         || ! grep -q "timeout ${5:-$slow_bound} hyprctl locked" "$work/lock-cmd.sh"; then
         echo "the probe bound rewrite did not take; a loaded host would time out healthy probes" >&2; exit 1
     fi
@@ -604,6 +606,80 @@ assert_log ''
 rm -f "$pgrep_fail"
 echo "a pgrep that fails counts as a live locker: nothing is respawned"
 
+mk_lock '' '' '' 0 2
+pgrep_slow="$work/hyprctl-slow-for-pgrep"
+: > "$pgrep_slow"
+: > "$pgrep_fail"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$pgrep_slow run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn --grace 0
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+grep -q 'asking pgrep again with more time' "$work/stderr" || {
+    echo "pgrep was not asked again before failing closed" >&2; cat "$work/stderr" >&2; exit 1; }
+asked=$(grep -c 'hyprctl locked gave no answer' "$work/stderr" || true)
+[ "$asked" = 2 ] || {
+    echo "with no answer from hyprctl and none from pgrep the request must ask hyprctl one more round, and no more, before locking:" >&2
+    cat "$work/stderr" >&2; exit 1; }
+if grep -q 'no locker is alive' "$work/stderr"; then
+    echo "with no list from pgrep the recovery claimed no locker is alive" >&2; exit 1
+fi
+echo "with no answer from hyprctl, a pgrep that cannot tell twice does not stop a lock request from locking"
+
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$lockfile"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$pgrep_slow LOCK_POLICY_LOCK_FILE=$lockfile LOCK_POLICY_RESTORE=false \
+    run_lock
+assert_status 1
+assert_log "$three_respawns
+loginctl:terminate-session 7"
+rm -f "$lockfile" "$pgrep_fail" "$pgrep_slow" "$marker" "$respawns"
+echo "the cost: with no answer from hyprctl and no list from pgrep, a lock held by a locker vigil-lock cannot take over (restore off) reaches the failsafe, which ends the session"
+
+: > "$pgrep_fail"
+: > "$pgrep_slow"
+rm -f "$marker"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$pgrep_slow run_lock --failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+grep -q 'asking pgrep again with more time' "$work/stderr" || {
+    echo "the failsafe did not ask pgrep again before running" >&2; cat "$work/stderr" >&2; exit 1; }
+rm -f "$pgrep_slow" "$marker"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
+assert_status 0
+assert_log ''
+rm -f "$pgrep_fail"
+mk_lock
+echo "the deadline failsafe runs when neither hyprctl nor pgrep can tell, and leaves a lock hyprctl confirms alone"
+
+mk_lock swaylock '' '' 0 '' 3
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+: > "$work/stderr"
+started=$(date +%s)
+LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_SWAYLOCK_HOLD=47 LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+elapsed=$(( $(date +%s) - started ))
+assert_status 1
+assert_log 'vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+swaylock:
+loginctl:terminate-session 7'
+grep -q 'swaylock did not return within 3s; leaving it running' "$work/stderr" || {
+    echo "a fallback that never returned was not reported" >&2; cat "$work/stderr" >&2; exit 1; }
+"${real_pgrep%pgrep}pkill" -x -f 'sleep 47' 2>/dev/null || true
+[ "$elapsed" -lt 40 ] || {
+    echo "a fallback that never returned held lock-cmd.sh for ${elapsed}s; its wait must be bounded" >&2; exit 1; }
+rm -f "$marker"
+mk_lock
+echo "a synchronous fallback that never returns is left running after the lock timeout, not waited on"
+
 mk_lock '' terminate '' 1
 rm -rf "$lockfile"
 : > "$LOCK_POLICY_LOG"
@@ -739,7 +815,9 @@ assert_log 'vigil-lock:--wait --no-warn --grace 0'
 : > "$LOCK_POLICY_LOG"
 LOCK_POLICY_PGREP_FAIL=$pgrep_fail LOCK_POLICY_HYPRCTL_SLOW=$slow LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock
 assert_status 0
-assert_log ''
+assert_log 'vigil-lock:--wait --no-warn --grace 0
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 rm -f "$pgrep_fail"
 stop_holders
 mkdir "$lockfile"
@@ -758,7 +836,7 @@ asked=$(grep -c 'hyprctl locked gave no answer' "$work/stderr" || true)
 stop_holders
 rm -rf "$lockfile" "$slow"
 mk_lock
-echo "with no answer from hyprctl a live vigil-lock is asked to lock again, another live locker means locked, and no locker means one respawn with no grace after a second round of asking"
+echo "with no answer from hyprctl a live vigil-lock is asked to lock again, a pgrep that cannot tell means a respawn with no grace, and so does no locker, after a second round of asking"
 
 mk_lock '' terminate '' 1
 rm -rf "$lockfile" "$marker" "$respawns"
@@ -870,6 +948,70 @@ hyprctl:dispatch hl.dsp.dpms({ action = 'on' })"
 done
 mk_lock
 echo "a hyprctl that answers unlocked only after the respawns or the fallbacks ends the crash rules before the failsafe"
+
+mk_lock '' terminate '' 0 2
+printf 'stall\n%.0s' 1 2 3 4 5 6 > "$stalls"
+rm -f "$marker" "$respawns"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false run_lock
+assert_status 0
+assert_log 'vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+assert_marker no
+rm -f "$stalls"
+mk_lock
+echo "with restore off, a hyprctl that answers unlocked only on the third round still locks instead of reaching the failsafe"
+
+mkdir -p "$work/failing-twice"
+pgrep_fails="$work/pgrep-fails"
+cat > "$work/failing-twice/pgrep" <<FAILING
+#!/bin/sh
+if [ -s "$pgrep_fails" ]; then
+    sed -i 1d "$pgrep_fails"
+    exit 2
+fi
+exec "$fixtures/pgrep" "\$@"
+FAILING
+chmod +x "$work/failing-twice/pgrep"
+kept='logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
+ended='loginctl:terminate-session 7'
+while read -r restore_setting budget fallback silent_asks pgrep_failures want_status want_log; do
+    mk_lock "${fallback#-}" terminate '' 0 2
+    yes stall | head -n "$silent_asks" > "$stalls"
+    yes fail | head -n "$pgrep_failures" > "$pgrep_fails"
+    rm -f "$marker" "$respawns"
+    if [ "$budget" = used ]; then
+        read -r uptime _ < /proc/uptime
+        printf '%s\n' "${uptime%.*}" "${uptime%.*}" "${uptime%.*}" > "$respawns"
+    fi
+    case $want_log in
+        kept) want_log=$kept ;;
+        fallback) want_log="swaylock:
+swaylock:
+$ended" ;;
+        *) want_log=$ended ;;
+    esac
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=$restore_setting LOCK_POLICY_COMPOSITOR_LOCKED=true \
+        LOCK_POLICY_SWAYLOCK_STATUS=1 LOCK_POLICY_EXTRA_PATH="$work/failing-twice:$fallback_fixtures" run_lock
+    assert_status "$want_status"
+    assert_log "$want_log"
+    [ ! -s "$stalls" ] || { echo "hyprctl was not asked often enough, so the case proves nothing" >&2; exit 1; }
+    rm -f "$stalls" "$pgrep_fails" "$marker" "$respawns"
+done <<'LATE_ANSWERS'
+false free - 6 20 0 kept
+false free - 6 2 1 ended
+false free - 6 0 1 ended
+false free - 9 20 1 ended
+true used - 6 20 0 kept
+true used - 6 2 1 ended
+true used - 9 20 0 kept
+true used swaylock 9 20 1 fallback
+LATE_ANSWERS
+mk_lock
+echo "a lock that hyprctl confirms late is left alone while pgrep cannot tell and the run has started no locker, with restore off or the respawns used up; it reaches the failsafe once pgrep lists no locker or a fallback was refused"
 
 start_holder wayland-other
 rm -f "$marker" "$respawns"
