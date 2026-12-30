@@ -748,13 +748,13 @@ assert_log 'vigil-lock:--wait --no-warn --grace 0
 logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 asked=$(grep -c 'hyprctl locked gave no answer' "$work/stderr" || true)
-[ "$asked" = 1 ] || {
-    echo "a first lock with no answer from hyprctl asked it more than once before starting a locker:" >&2
+[ "$asked" = 2 ] || {
+    echo "a first lock with no answer from hyprctl must ask it one more round, and no more, before starting a locker:" >&2
     cat "$work/stderr" >&2; exit 1; }
 stop_holders
 rm -rf "$lockfile" "$slow"
 mk_lock
-echo "with no answer from hyprctl a live vigil-lock is asked to lock again, another live locker means locked, and no locker means one respawn with no grace after one round of asking"
+echo "with no answer from hyprctl a live vigil-lock is asked to lock again, another live locker means locked, and no locker means one respawn with no grace after a second round of asking"
 
 mk_lock '' terminate '' 1
 rm -rf "$lockfile" "$marker" "$respawns"
@@ -807,38 +807,65 @@ grep -q 'allow_session_lock_restore is off' "$work/stderr" && {
 rm -f "$stalls" "$marker"
 echo "with restore off, a first lock whose hyprctl stalled asks again before the failsafe and locks the unlocked session"
 
-mk_lock '' terminate '' 0 2
-printf 'stall\nstall\nstall\n' > "$stalls"
-rm -rf "$lockfile" "$marker" "$respawns"
-: > "$LOCK_POLICY_LOG"
-LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false LOCK_POLICY_LOCK_FILE=$lockfile \
-    LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 LOCK_POLICY_VIGIL_STATUS=2 run_lock
-assert_status 0
-assert_log 'vigil-lock:--wait --no-warn
+for restore_setting in false true; do
+    mk_lock '' terminate '' 0 2
+    printf 'stall\nstall\nstall\n' > "$stalls"
+    rm -rf "$lockfile" "$marker" "$respawns"
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=$restore_setting LOCK_POLICY_LOCK_FILE=$lockfile \
+        LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 LOCK_POLICY_VIGIL_STATUS=2 run_lock
+    assert_status 0
+    assert_log 'vigil-lock:--wait --no-warn
 vigil-lock:--wait --no-warn
 logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
-assert_marker no
-stop_holders
-rm -rf "$lockfile" "$stalls"
-echo "with restore off, a vigil-lock that locks but exits nonzero after a stalled first answer keeps the session"
+    assert_marker no
+    stop_holders
+    rm -rf "$lockfile" "$stalls"
+    echo "with restore set $restore_setting, a vigil-lock that locks but exits nonzero after a stalled first answer keeps the session"
 
-mk_lock 'swaylock \&' terminate '' 0 2
-printf 'stall\nstall\nstall\n' > "$stalls"
-rm -f "$marker" "$respawns"
-: > "$LOCK_POLICY_LOG"
-LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=false LOCK_POLICY_VIGIL_STATUS=1 \
-    LOCK_POLICY_SWAYLOCK_HOLD=10 LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
-assert_status 0
-assert_log 'vigil-lock:--wait --no-warn
+    mk_lock 'swaylock \&' terminate '' 0 2
+    printf 'stall\nstall\nstall\n' > "$stalls"
+    rm -f "$marker" "$respawns"
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_RESTORE=$restore_setting LOCK_POLICY_VIGIL_STATUS=1 \
+        LOCK_POLICY_SWAYLOCK_HOLD=10 LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+    assert_status 0
+    assert_log 'vigil-lock:--wait --no-warn
 vigil-lock:--wait --no-warn
 swaylock:
 logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
-assert_marker no
-rm -f "$stalls"
+    assert_marker no
+    rm -f "$stalls"
+    echo "with restore set $restore_setting, a backgrounded fallback after a stalled first answer locks the unlocked session"
+done
+
+for refused_before in 0 1; do
+    mk_lock 'swaylock \&' terminate '' 0 2
+    printf 'stall\n%.0s' 1 2 3 4 5 6 > "$stalls"
+    refused=
+    if [ "$refused_before" = 1 ]; then
+        printf 'stall\n%.0s' 1 2 3 >> "$stalls"
+        refused='swaylock:
+'
+    fi
+    rm -f "$marker" "$respawns"
+    : > "$LOCK_POLICY_LOG"
+    LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_VIGIL_STATUS=1 \
+        LOCK_POLICY_SWAYLOCK_HOLD=10 LOCK_POLICY_EXTRA_PATH="$fallback_fixtures" run_lock
+    assert_status 0
+    assert_log "$three_respawns
+${refused}vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+swaylock:
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = 'on' })"
+    assert_marker no
+    rm -f "$stalls"
+done
 mk_lock
-echo "with restore off, a backgrounded fallback after a stalled first answer locks the unlocked session"
+echo "a hyprctl that answers unlocked only after the respawns or the fallbacks ends the crash rules before the failsafe"
 
 start_holder wayland-other
 rm -f "$marker" "$respawns"

@@ -340,6 +340,16 @@ serialised() {
     fi
 }
 
+unlocked_after_no_answer() {
+    [ "$crashed_at_entry" = 2 ] || return 1
+    compositor_locked
+    case $? in
+        0) crashed_at_entry=1; return 1 ;;
+        1) crashed_at_entry=0; return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 restore_off() {
     case $(timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | sed -n 1p) in
         'int: 0'|'bool: false'|'bool: 0') return 0 ;;
@@ -378,12 +388,8 @@ recover_crashed_lock() {
         log "another lock attempt restored the lock meanwhile"
         return 0
     fi
-    compositor=${1:-}
-    if [ -z "$compositor" ]; then
-        compositor_locked
-        compositor=$?
-    fi
-    case $compositor in
+    compositor_locked
+    case $? in
         0)
             log "the compositor is locked but no locker is alive: the lock screen crashed"
             crashed_at_entry=1
@@ -395,14 +401,7 @@ recover_crashed_lock() {
             ;;
     esac
     if restore_off; then
-        if [ "$crashed_at_entry" = 2 ]; then
-            compositor_locked
-            case $? in
-                0) crashed_at_entry=1 ;;
-                1) crashed_at_entry=0; return 2 ;;
-                *) ;;
-            esac
-        fi
+        unlocked_after_no_answer && return 2
         log "misc:allow_session_lock_restore is off in the Hyprland config, so no locker can take over the crashed lock screen"
         fail_closed
         return 1
@@ -421,10 +420,12 @@ recover_crashed_lock() {
         log "the respawned vigil-lock exited $status without taking the lock"
     done
     log "vigil-lock could not take over the crashed lock screen within $RESPAWN_MAX attempts in ${RESPAWN_WINDOW}s"
+    unlocked_after_no_answer && return 2
     if fallback_lock; then
         rm -f "$fail_marker" 2>/dev/null || true
         return 0
     fi
+    unlocked_after_no_answer && return 2
     fail_closed
     return 1
 }
@@ -585,7 +586,7 @@ if [ "$compositor" -ne 1 ]; then
         start_watcher
         exit 0
     fi
-    serialised recover_crashed_lock "$compositor"
+    serialised recover_crashed_lock
     status=$?
 fi
 if [ "$status" -eq 2 ]; then
