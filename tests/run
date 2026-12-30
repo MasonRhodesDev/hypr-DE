@@ -23,20 +23,6 @@ reachable() {
     return 1
 }
 
-sealed=1
-if ! command -v bwrap >/dev/null 2>&1 || ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
-    if [ "${HYPR_DE_ALLOW_UNSEALED-}" != 1 ]; then
-        echo "tests/run: bubblewrap cannot create a sandbox here; refusing to run tests" >&2
-        exit 2
-    fi
-    if endpoint=$(reachable); then
-        echo "tests/run: no sandbox and $endpoint is present; refusing to run tests" >&2
-        exit 2
-    fi
-    echo "tests/run: no sandbox; running unsealed in a package build with no session or system bus" >&2
-    sealed=0
-fi
-
 tripwired=(
     systemctl loginctl shutdown reboot poweroff halt systemd-run systemd-inhibit
     busctl dbus-send gdbus desktop-boot-exit hyprshutdown fuzzel hyprctl hypridle
@@ -107,13 +93,36 @@ sandbox() {
         "$@"
 }
 
+start_sandbox() {
+    if ! command -v bwrap >/dev/null; then
+        echo "bwrap is not installed"
+        return 1
+    fi
+    sandbox true
+}
+
+sealed=1
+if ! refusal=$(start_sandbox 2>&1); then
+    printf 'tests/run: the sandbox does not start: %s\n' "$refusal" >&2
+    if [ "${HYPR_DE_ALLOW_UNSEALED-}" != 1 ]; then
+        echo "tests/run: bubblewrap cannot create a sandbox here; refusing to run tests" >&2
+        exit 2
+    fi
+    if endpoint=$(reachable); then
+        echo "tests/run: no sandbox and $endpoint is present; refusing to run tests" >&2
+        exit 2
+    fi
+    echo "tests/run: no sandbox; running unsealed in a package build with no session or system bus" >&2
+    sealed=0
+fi
+
 if [ "$sealed" = 1 ] && [ "${#seen[@]}" -gt 0 ]; then
     canary=$(printf '%s\n' "${!seen[@]}" | head -n1)
     : >"$log/hits"
-    sandbox "$canary" --canary >/dev/null 2>&1
+    refusal=$(sandbox "$canary" --canary 2>&1)
     rc=$?
     if [ "$rc" -ne 97 ] || ! grep -q -- '--canary' "$log/hits"; then
-        echo "tests/run: the tripwire on $canary did not fire; refusing to run tests" >&2
+        echo "tests/run: the tripwire on $canary did not fire (exit $rc${refusal:+, $refusal}); refusing to run tests" >&2
         exit 2
     fi
 fi

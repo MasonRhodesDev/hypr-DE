@@ -1066,6 +1066,7 @@ shell	tests/scene-plugin-path.sh	SC2312	9ed9c8610324a6a4	1	"/usr/$(sed -n 's/^in
 shell	tests/scene-plugin-path.sh	SC2312	bf2bcc67dc19e733	2	bad "the hypr-de-scene RPM does not list $path in %files: $(grep '\.so' <<<"$files" | tr '\n' ' ')"
 shell	tests/scene-plugin-path.sh	SC2312	ee0d3fa77bf0b1b6	2	same "an install from source names it at" "$(unset SCENE_PLUGIN; . "$root/packaging/paths.conf"; printf '%s' "$SCENE_PLUGIN")"
 shell	tests/scene-readiness.sh	SC2292	c825131a023e12e6	3	[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
+shell	tests/sealed-runner.sh	SC2292	c825131a023e12e6	3	[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
 shell	tests/session-env.sh	SC2292	c825131a023e12e6	3	[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
 shell	tests/share-consent.sh	SC2015	20feeed235577d20	1	[ "$(ncalls)" = 2 ] && ok "unrelated client was prompted" || bad "UNRELATED CLIENT INHERITED CONSENT"
 shell	tests/share-consent.sh	SC2015	2584dab7cb1dc836	1	[ "$(ncalls)" = 1 ] && ok "a shrinking client set still replays" || bad "re-prompted unnecessarily"
