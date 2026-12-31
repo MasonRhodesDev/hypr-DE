@@ -28,6 +28,13 @@ dist/swappy/config	data
 dist/uwsm/env	sh
 dist/uwsm/env-hyprland	sh
 dist/wallpapers/default.png	blob	the default wallpaper, a PNG image
+flake.lock	data
+flake.nix	data
+nix/checks.nix	data
+nix/hypr-de-gaming.nix	data
+nix/hypr-de-scene.nix	data
+nix/hypr-de.nix	data
+nix/version.nix	data
 packaging/PKGBUILD	pkgbuild
 packaging/hypr-de-scene.spec	spec
 packaging/hypr-de-scene/PKGBUILD	pkgbuild

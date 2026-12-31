@@ -90,6 +90,89 @@ older hypr-DE, `hypr-de-setup --adopt` backs it up and removes it so the
 packaged `/etc/xdg/hypr/hyprland.lua` is used. Put personal binds in
 `~/.config/hypr/local.lua`.
 
+### Nix
+
+The repository is a flake for `x86_64-linux` and `aarch64-linux`. The commands
+need the `nix-command` and `flakes` experimental features.
+
+```bash
+nix build github:MasonRhodesDev/hypr-DE
+```
+
+| Package | What it holds |
+|---|---|
+| `hypr-de` (default) | the configuration, scripts, user units and man pages |
+| `hypr-de-gaming` | the gaming layer |
+| `hypr-de-scene` | the boot scene plugin, built for the Hyprland in the same nixpkgs |
+
+`overlays.default` adds the three to `pkgs`. `nix develop` opens a shell with the
+plugin's build tools and the linters.
+
+**These programs are not in the flake or in nixpkgs.** Install them from their own
+repositories, into the system profile or `/usr/local/bin`:
+
+| Program | Without it |
+|---|---|
+| [lmtt](https://github.com/MasonRhodesDev/linux-multi-theme-toggle) | no stylesheet is rendered, so waybar does not start |
+| [vigil](https://github.com/MasonRhodesDev/vigil) | no greeter, and the lock falls back to swaylock, gtklock or hyprlock. With none of them installed, a lock request ends the session |
+| [hyprstate](https://github.com/MasonRhodesDev/hyprstate) | no monitor profiles, no lid or idle suspend, no power profile in the bar |
+| [sni-watcher](https://github.com/MasonRhodesDev/sni-watcher) | waybar owns the tray itself, and `hypr-de-setup` ends with an error |
+| [logind-idle-control](https://github.com/MasonRhodesDev/logind-idle-control) | no keep-awake toggle |
+| [waybar-workspace-buttons](https://github.com/MasonRhodesDev/waybar-workspace-buttons) | no workspace buttons. The bar loads them from `/run/current-system/sw/lib/waybar/workspace_buttons.so`; override `waybarCffi` for another path |
+| [dials](https://github.com/MasonRhodesDev/dials) | no settings app |
+
+On NixOS, take the flake as the input `hypr-de` and add a module such as this one.
+`runtimeDeps` holds the programs from nixpkgs that `deps.toml` names.
+
+```nix
+{ pkgs, hypr-de, ... }:
+let
+  de = hypr-de.packages.${pkgs.stdenv.hostPlatform.system}.default;
+in
+{
+  programs.hyprland = {
+    enable = true;
+    withUWSM = true;
+  };
+  environment.systemPackages = [ de ] ++ de.runtimeDeps;
+  systemd.packages = [ de ] ++ de.runtimeDeps;
+  systemd.user.targets.graphical-session.wants = [
+    "hypr-de-prime-theme.service"
+    "hypridle.service"
+    "hyprland-configreload-listener.service"
+    "hyprpolkitagent.service"
+    "swaybg.service"
+    "swaync.service"
+    "udiskie.service"
+    "waybar.service"
+  ];
+  systemd.user.targets.default.wants = [
+    "waybar-reload.path"
+    "wayland-env-guard.path"
+  ];
+  services.udisks2.enable = true;
+  environment.etc."lmtt/modules".source = "${de}/share/lmtt/modules";
+  fonts.packages = de.fonts;
+}
+```
+
+NixOS ignores systemd presets, so the module names the units that `hypr-de-setup`
+enables elsewhere. Add the units of the programs in the table above once you have
+them. `hypr-de-setup` still seeds `~/.config/hypr/xdph.conf` there, but it then
+reports the units as not enabled and stops before it applies a theme, so run
+`hypr-de-theme apply gradient` yourself. Sound, Bluetooth, NetworkManager, GNOME Keyring and the PAM
+service of your lock screen are NixOS options of their own. Write
+`/etc/hypr-de/lock.conf` with `environment.etc` and `mode = "0644"`, because
+`lock-cmd.sh` ignores a symlink there.
+
+`hypr-de-setup` writes a store path into `~/.config/hypr/xdph.conf`. Run it again
+after an update, before you collect garbage, or screen sharing loses its picker.
+
+`nix flake check` builds the packages and runs the tests of `tests/` in their
+sandbox. It leaves out `tests/qemu-fresh`, which boots a distribution's image,
+`plugins/hypr-de-scene/tests/nested-*.sh`, which need a render node and
+desktop-boot's files, and `tests/gates`, which build with `makepkg`.
+
 ## Keybinds
 
 Press **SUPER + /** for the help window: how the session works, plus every

@@ -7,12 +7,14 @@ arch = ["hyprland>=0.57"]
 reason = "vigil (vigil-lock lock_cmd / before_sleep_cmd), hypridle (idle policy in hypr/hypridle.conf); SUPER+L and the power menu run lock-cmd.sh directly; hypr-de-lock.service answers logind Lock and sleep without hypridle; it is a PyGObject listener (python3, python3-gobject). lock-cmd.sh serialises its fallbacks with flock (util-linux) and checks for a live locker with pgrep (procps-ng). Floor is vigil 0.3: lock-cmd.sh and hypridle.conf use --wait/--warn/--no-warn, which 0.2.x rejects. An unversioned dep let hypr-de 0.2.14 pair with vigil 0.2.16 and silently break idle/suspend locking. Floor is hypridle 0.1.8: the locked-screen listener needs per-listener condition_cmd/condition_retry (0.1.8) and ignore_inhibit (0.1.6); an older hypridle drops the unknown keys and would blank 30 s into any idle, locked or not."
 fedora = ["vigil >= 0.3.0", "hypridle >= 0.1.8", "python3", "python3-gobject", "/usr/bin/flock", "/usr/bin/pgrep"]
 arch = ["vigil>=0.3.0", "hypridle>=0.1.8", "python", "python-gobject", "util-linux", "procps-ng"]
+nix = ["hypridle"]
 units = ["hypridle.service", "logind-idle-control.service", "logind-idle-control-tray.service"]
 
 [bar]
 reason = "waybar + CFFI workspace buttons module (waybar/config.jsonc). Floor 1.1.2: older modules click-dispatch the classic \"hyprctl dispatch workspace N\", which Hyprland with the Lua config parses as Lua and rejects, so workspace buttons silently do nothing."
 fedora = ["waybar", "waybar-workspace-buttons >= 1.1.2"]
 arch = ["waybar", "waybar-workspace-buttons>=1.1.2"]
+nix = ["waybar"]
 units = ["waybar.service"]
 
 [tray]
@@ -25,29 +27,34 @@ units = ["sni-watcher.service"]
 reason = "BlueZ daemon (enabled on install) + OBEX; waybar bluetooth module is the indicator (no tray applet); left-click opens Overskride (GTK4/libadwaita pairing/profiles/files); right-click toggles adapter power. PipeWire/WirePlumber own BT audio. Overskride is hosted on [mason] and solaris765/hypr-de-extras (not in extra/Fedora). bt-stale-bond-guard is a user service. It removes an LE bond that the peer no longer holds, because BlueZ keeps the stale key and the device then connects and drops in a loop. hypr-DE turns off its automatic pairing, because that trusts any device that shows the removed address, so the user pairs the device again by hand. It has no RPM, so only Arch depends on it and hypr-de-setup skips its unit where it is missing."
 fedora = ["bluez", "bluez-obexd", "overskride"]
 arch = ["bluez", "bluez-obex", "bluez-utils", "overskride", "bt-stale-bond-guard"]
+nix = ["overskride"]
 units = ["obex.service", "bt-stale-bond-guard.service"]
 
 [notifications]
 reason = "swaync daemon (swaync/config.json, recovery framework, waybar module)"
 fedora = ["SwayNotificationCenter"]
 arch = ["swaync"]
+nix = ["swaynotificationcenter"]
 units = ["swaync.service"]
 
 [launcher]
 reason = "fuzzel (SUPER+R bind, power-menu.sh + SUPER+SHIFT+/ cheatsheet dmenu backend)"
 fedora = ["fuzzel"]
 arch = ["fuzzel"]
+nix = ["fuzzel"]
 
 [portal-polkit]
 reason = "portal frontend + xdph backend (hypr/xdph.conf) + gtk Settings backend (LMTT appearance) + polkit agent (preset unit)"
 fedora = ["xdg-desktop-portal", "xdg-desktop-portal-hyprland", "xdg-desktop-portal-gtk", "hyprpolkitagent"]
 arch = ["xdg-desktop-portal", "xdg-desktop-portal-hyprland", "xdg-desktop-portal-gtk", "hyprpolkitagent"]
+nix = ["xdg-desktop-portal-gtk", "hyprpolkitagent"]
 units = ["hyprpolkitagent.service"]
 
 [session]
 reason = "uwsm env files for the stock Hyprland (uwsm) session + swaybg wallpaper unit. python3-pyxdg: the nett00n COPR uwsm RPM omits it, and without the xdg module uwsm tracebacks on import — every greeter login dies in ~100ms with no log"
 fedora = ["uwsm", "swaybg", "python3-pyxdg"]
 arch = ["uwsm", "swaybg"]
+nix = ["swaybg"]
 units = ["hyprstate.service"]
 
 [screenshot]
@@ -55,47 +62,56 @@ reason = "hypr-de-snip/record: grim, slurp, swappy annotation, hyprpicker freeze
 fedora = ["grim", "slurp", "swappy", "hyprpicker", "wl-clipboard"]
 fedora_weak = ["gpu-screen-recorder"]
 arch = ["grim", "slurp", "swappy", "hyprpicker", "wl-clipboard", "gpu-screen-recorder"]
+nix = ["grim", "slurp", "swappy", "hyprpicker", "wl-clipboard", "gpu-screen-recorder"]
 
 [script-runtime]
 reason = "socat (configreload-listener), playerctl (media-osd, waybar media), brightnessctl (brightness-osd), jq (swaync focus-sender, snip, cheatsheet, updates JSON), libnotify (OSD + help fallback), python3+dbus+gobject (waybar-mediaplayer, hypr-de-theme, hypr-de-help)"
 fedora = ["socat", "playerctl", "brightnessctl", "jq", "/usr/bin/notify-send", "python3", "python3-dbus", "python3-gobject"]
 arch = ["socat", "playerctl", "brightnessctl", "jq", "libnotify", "python", "python-dbus", "python-gobject"]
+nix = ["socat", "playerctl", "brightnessctl", "jq", "libnotify", "psmisc"]
 
 [audio]
 reason = "PipeWire server + WirePlumber session + Pulse/ALSA compat; wpctl binds + volume-osd; waybar pulseaudio module; pavucontrol (app mixer); hyprpwcenter (patchbay, SHIFT+XF86AudioPlay); playerctl is MPRIS not routing"
 fedora = ["pipewire", "wireplumber", "pipewire-pulseaudio", "pipewire-alsa", "pavucontrol", "hyprpwcenter"]
 arch = ["pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "pavucontrol", "hyprpwcenter"]
+nix = ["pavucontrol", "hyprpwcenter"]
 
 [theming]
 reason = "lmtt renders all styles (SUPER+T, autostart); matugen palette extraction; hyprstate monitor profiles/power; dials settings app (displays/power/users/system/More; accountsservice backs its Users page); logind-idle-control; qt6ct (QT_QPA_PLATFORMTHEME); gnome-keyring (uwsm/env + greetd PAM) Floor is hyprstate 2.6.0: the hypridle idle-suspend listener requires the `hyprstate suspend request` verb (2.6.0) to reach the lid/idle Countdown; older hyprstate also ran its own locked-screen DPMS timer, a second blanker that re-blanked under the user's hands (hyprstate#24) Floor is logind-idle-control 0.2.4: it holds only a logind idle inhibitor below that, which hypridle cannot see (hypridle counts solely the inhibits taken through the org.freedesktop.ScreenSaver interface it serves), so the toggle failed to suppress the 180 s idle lock and the session locked with the inhibitor on"
 fedora = ["lmtt", "matugen", "hyprstate >= 2.6.0", "dials", "accountsservice", "logind-idle-control >= 0.2.4", "qt6ct", "gnome-keyring"]
 arch = ["lmtt", "matugen", "hyprstate>=2.6.0", "dials", "accountsservice", "logind-idle-control>=0.2.4", "qt6ct", "gnome-keyring"]
+nix = ["matugen", "qt6Packages.qt6ct"]
 
 [hypr-ecosystem]
 reason = "Official hyprwm extras the session needs: hyprshutdown (power-menu.sh), hyprland-guiutils (hyprland-dialog), hyprland-qt-support (QML for hyprpolkitagent/hyprpwcenter). Not listed: hyprlock (vigil), hyprpaper (swaybg), hyprlauncher (fuzzel), hyprshot (grim/slurp/swappy), hyprsunset (optional night light). hyprqt6engine and hyprsysteminfo are -git/unofficial only, not extra/COPR. NVIDIA drivers are never a dep — session env applies only if the nvidia module is already loaded."
 fedora = ["hyprshutdown", "hyprland-guiutils", "hyprland-qt-support"]
 arch = ["hyprshutdown", "hyprland-guiutils", "hyprland-qt-support"]
+nix = ["hyprshutdown", "hyprland-guiutils", "hyprland-qt-support"]
 
 [desktop-misc]
 reason = "udiskie automount (preset unit), kitty (SUPER+Q terminal, updates-check), nautilus (SUPER+E; GTK4/libadwaita follows LMTT portal appearance), gtk4+libadwaita (hypr-de-help), NetworkManager (enabled on install) + nm-applet, man-db (hypr-de-help 'man hypr-de' / 'man workspace-zones' buttons; pages are shipped but a cloud/minimal image has no man binary)"
 fedora = ["udiskie", "kitty", "NetworkManager", "network-manager-applet", "nautilus", "gtk4", "libadwaita", "man-db"]
 arch = ["udiskie", "kitty", "networkmanager", "network-manager-applet", "nautilus", "gtk4", "libadwaita", "man-db"]
+nix = ["udiskie", "kitty", "networkmanagerapplet", "nautilus", "man-db"]
 units = ["udiskie.service"]
 
 [editor]
 reason = "neovim is the packaged default editor: hypr-de-help's Edit local.lua action and EDITOR/VISUAL in the uwsm env point at it, and /etc/xdg/nvim/sysinit.vim plus the hypr-de-nvim lmtt module theme it. Without it that action fails on a fresh install"
 fedora = ["neovim"]
 arch = ["neovim"]
+nix = ["neovim"]
 
 [fonts]
 reason = "waybar/swaync stylesheets (JetBrainsMono Nerd Font, Symbols Nerd Font), lock/UI labels (Noto Sans). Fedora has no Nerd variants in its repos, so the patched families come from hypr-de-extras — without them every bar/notification glyph is tofu"
 fedora = ["jetbrains-mono-fonts", "google-noto-sans-fonts", "fira-code-fonts", "jetbrains-mono-nerd-fonts", "nerd-fonts-symbols"]
 arch = ["ttf-jetbrains-mono-nerd", "noto-fonts", "ttf-firacode-nerd", "ttf-nerd-fonts-symbols"]
+nix = ["nerd-fonts.jetbrains-mono", "noto-fonts", "nerd-fonts.fira-code", "nerd-fonts.symbols-only"]
 
 [icons]
 reason = "Full app-icon theme for fuzzel/swaync/GTK apps: adwaita-icon-theme dropped its app icons, so hicolor-only apps aside, a fresh install shows blank icons everywhere. Papirus is official on both distros; hypr-de-setup seeds it as the gsettings default and lmtt flips the -Dark variant per mode"
 fedora = ["papirus-icon-theme"]
 arch = ["papirus-icon-theme"]
+nix = ["papirus-icon-theme", "adwaita-icon-theme"]
 
 [gaming]
 reason = "hypr-de-gaming subpackage: bp-game-focus (hyprland socket events), steam scope cleanup"
