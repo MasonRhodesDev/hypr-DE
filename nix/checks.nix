@@ -11,6 +11,7 @@
   diffutils,
   file,
   findutils,
+  foot,
   gawk,
   gnugrep,
   gnumake,
@@ -55,6 +56,7 @@ let
     diffutils
     file
     findutils
+    foot
     gawk
     gnugrep
     gnupg
@@ -114,7 +116,7 @@ let
           --bind "$PWD" "$PWD" --chdir "$PWD/repository" \
           --clearenv --setenv PATH /usr/bin \
           tests/run ${lib.concatMapStringsSep " " (test: "tests/${test}.sh") tests} 2>&1 | tee log
-        if grep -E '^skip|running unsealed' log; then
+        if grep -E '^skip|; skipping\)|running unsealed' log; then
           echo "a test was skipped or ran without its sandbox" >&2
           exit 1
         fi

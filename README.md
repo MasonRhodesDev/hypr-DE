@@ -134,7 +134,12 @@ in
     enable = true;
     withUWSM = true;
   };
-  environment.systemPackages = [ de ] ++ de.runtimeDeps;
+  environment.systemPackages = [
+    de
+    pkgs.swaylock
+  ]
+  ++ de.runtimeDeps;
+  security.pam.services.swaylock = { };
   systemd.packages = [ de ] ++ de.runtimeDeps;
   systemd.user.targets.graphical-session.wants = [
     "hypr-de-prime-theme.service"
@@ -156,12 +161,15 @@ in
 }
 ```
 
+Keep swaylock and its PAM service until vigil is installed. The session locks after
+three idle minutes, and it ends when no lock screen can lock it.
+
 NixOS ignores systemd presets, so the module names the units that `hypr-de-setup`
 enables elsewhere. Add the units of the programs in the table above once you have
 them. `hypr-de-setup` still seeds `~/.config/hypr/xdph.conf` there, but it then
 reports the units as not enabled and stops before it applies a theme, so run
-`hypr-de-theme apply gradient` yourself. Sound, Bluetooth, NetworkManager, GNOME Keyring and the PAM
-service of your lock screen are NixOS options of their own. Write
+`hypr-de-theme apply gradient` yourself. Sound, Bluetooth, NetworkManager and GNOME Keyring are
+NixOS options of their own. Write
 `/etc/hypr-de/lock.conf` with `environment.etc` and `mode = "0644"`, because
 `lock-cmd.sh` ignores a symlink there.
 
