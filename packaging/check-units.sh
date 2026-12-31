@@ -49,7 +49,7 @@ for u in "${shipped[@]}"; do
 done
 
 if [ -f "$TOML" ]; then
-    deps=$(grep -oE '"[a-zA-Z0-9._+-]+(\s*[<>=]+\s*[^" ]+)?"' "$TOML" \
+    deps=$(grep -v '^nix = ' "$TOML" | grep -oE '"[a-zA-Z0-9._+-]+(\s*[<>=]+\s*[^" ]+)?"' \
         | tr -d '"' | sed -E 's/\s*[<>=].*//' | sort -u)
     for u in "${preset[@]}"; do
         in_list "$u" "${shipped[@]}" && continue

@@ -121,7 +121,10 @@ repositories, into the system profile or `/usr/local/bin`:
 | [waybar-workspace-buttons](https://github.com/MasonRhodesDev/waybar-workspace-buttons) | no workspace buttons. The bar loads them from `/run/current-system/sw/lib/waybar/workspace_buttons.so`; override `waybarCffi` for another path |
 | [dials](https://github.com/MasonRhodesDev/dials) | no settings app |
 
-On NixOS, take the flake as the input `hypr-de` and add a module such as this one.
+On NixOS, take the flake as the input `hypr-de` and add a module such as the one
+below. Set `inputs.hypr-de.inputs.nixpkgs.follows = "nixpkgs"`, so that the scene
+plugin and the programs match the Hyprland of your system. Pass the input to the
+module with `specialArgs = { inherit (inputs) hypr-de; }` in `nixpkgs.lib.nixosSystem`.
 `runtimeDeps` holds the programs from nixpkgs that `deps.toml` names.
 
 ```nix
@@ -160,6 +163,9 @@ in
   fonts.packages = de.fonts;
 }
 ```
+
+Without vigil there is no greeter. Log in on a text console and run
+`uwsm start hyprland-uwsm.desktop` to start the session.
 
 Keep swaylock and its PAM service until vigil is installed. The session locks after
 three idle minutes, and it ends when no lock screen can lock it.

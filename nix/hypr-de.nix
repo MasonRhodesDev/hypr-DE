@@ -127,12 +127,20 @@ stdenvNoCC.mkDerivation {
       --replace-fail /usr/bin/systemctl ${systemd}/bin/systemctl
 
     substituteInPlace libexec/lock-cmd.sh \
-      --replace-fail "printf '%s\n' \$names | cut" "printf '%s\n' \$names \$(printf '.%s-wrapped ' \$names) | cut"
-    substituteInPlace libexec/waybar-{refresh,watchdog}.sh lmtt/modules/hypr-de-swaync.toml \
-      --replace-quiet 'pgrep -x "waybar"' "pgrep -x '[.]?waybar(-wrapped)?'" \
-      --replace-quiet 'pkill -x "waybar"' "pkill -x '[.]?waybar(-wrapped)?'" \
-      --replace-quiet 'pgrep -x waybar' "pgrep -x '[.]?waybar(-wrapped)?'" \
-      --replace-quiet 'pgrep -x swaync' "pgrep -x '[.]?swaync(-wrapped)?'"
+      --replace-fail "printf '%s\n' \$names | cut" "printf '%s\n' \$names \$(printf '.%s-wrapped ' \$names) | cut" \
+      --replace-fail '[ "$comm" = vigil-lock ] || return 1' \
+        'case $comm in vigil-lock|.vigil-lock-wra) ;; *) return 1 ;; esac' \
+      --replace-fail '[ "$candidate_comm" = Hyprland ] || continue' \
+        'case $candidate_comm in Hyprland|.Hyprland-wrapp) ;; *) continue ;; esac'
+    substituteInPlace libexec/waybar-refresh.sh \
+      --replace-fail 'pgrep -x "waybar"' "pgrep -x '[.]?waybar(-wrapped)?'" \
+      --replace-fail 'pkill -x "waybar"' "pkill -x '[.]?waybar(-wrapped)?'"
+    substituteInPlace libexec/waybar-watchdog.sh \
+      --replace-fail 'pgrep -x waybar' "pgrep -x '[.]?waybar(-wrapped)?'"
+    substituteInPlace lmtt/modules/hypr-de-swaync.toml \
+      --replace-fail 'pgrep -x swaync' "pgrep -x '[.]?swaync(-wrapped)?'"
+    substituteInPlace libexec/no-keep-awake.sh \
+      --replace-fail 'pgrep -x gamescope' "pgrep -x '[.]?gamescope(-wrap)?'"
     substituteInPlace libexec/hypr-de-reload-sessions \
       --replace-fail '-x Hyprland' "-x '[.]?Hyprland(-wrapp)?'"
 

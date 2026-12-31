@@ -192,19 +192,68 @@ in
         lock_cmd=${hypr-de}/libexec/hypr-de/lock-cmd.sh
         {
           grep -E "^(LOCKERS|FALLBACKS)=" $lock_cmd
-          sed -n '/^locker_names() {/,/^}/p' $lock_cmd
-        } >names.sh
-        . ./names.sh
-        for locker in swaylock .swaylock-wrapped .vigil-lock-wrapped; do
-          cp ${lib.getExe bash} $locker
-          ./$locker -c 'while :; do sleep 1; done' &
+          sed -n '/^\(locker_names\|only_vigil_lock\|relaunched_instance\)() {/,/^}/p' $lock_cmd
+        } >functions.sh
+        . ./functions.sh
+
+        start() {
+          cp -f ${lib.getExe bash} "$1"
+          "./$1" -c 'while :; do sleep 1; done' &
           sleep 0.5
-          pgrep -x "$(locker_names)" | grep -qx $! || {
-            echo "lock-cmd.sh does not see a running $locker" >&2
-            exit 1
-          }
+        }
+        fail() {
+          echo "$1" >&2
+          exit 1
+        }
+
+        for locker in swaylock .swaylock-wrapped .vigil-lock-wrapped; do
+          start $locker
+          pgrep -x "$(locker_names)" | grep -qx $! || fail "lock-cmd.sh does not see a running $locker"
           kill $!
         done
+
+        for locker in vigil-lock .vigil-lock-wrapped; do
+          start $locker
+          lockers=$!
+          only_vigil_lock || fail "lock-cmd.sh does not know $locker as vigil's lock screen"
+          kill $!
+        done
+        start .swaylock-wrapped
+        lockers=$!
+        if only_vigil_lock; then fail "lock-cmd.sh takes swaylock for vigil's lock screen"; fi
+        kill $!
+
+        listener_python=$(sed -n '1s/^#!//p' ${hypr-de}/libexec/hypr-de/hypr-de-lock-listener)
+        runtime_dir=$PWD/runtime
+        WAYLAND_DISPLAY=wayland-1
+        HYPRLAND_INSTANCE_SIGNATURE=crashed
+        mkdir -p runtime/hypr/new
+        (cd runtime/hypr/new && $listener_python -c 'import socket; socket.socket(socket.AF_UNIX).bind(".socket.sock")')
+        [ -x ${hyprland}/bin/.Hyprland-wrapped ]
+        for compositor in Hyprland .Hyprland-wrapped; do
+          start $compositor
+          printf '%s\n' $! $WAYLAND_DISPLAY >runtime/hypr/new/hyprland.lock
+          relaunched_instance || fail "lock-cmd.sh does not find a restarted $compositor"
+          [ "$relaunched" = new ]
+          kill $!
+        done
+        start other
+        printf '%s\n' $! $WAYLAND_DISPLAY >runtime/hypr/new/hyprland.lock
+        if relaunched_instance; then fail "lock-cmd.sh takes any process for Hyprland"; fi
+        kill $!
+
+        keep_awake=${hypr-de}/libexec/hypr-de/no-keep-awake.sh
+        $keep_awake || fail "no-keep-awake.sh reports a holder when there is none"
+        for compositor in gamescope .gamescope-wrapped; do
+          start $compositor
+          [ "$($keep_awake)" = game:gamescope ] || fail "no-keep-awake.sh does not see a running $compositor"
+          kill $!
+        done
+
+        bare='(Hyprland|gamescope|hypridle|swaylock|swaync|vigil-lock|waybar)'
+        if grep -rnE "(-x|comm\"? =) [\"']?$bare[\"']?( |\)|;|$)" ${hypr-de}/{bin,libexec,share} ${hypr-de-gaming}; then
+          fail "these lines compare a process name with a program that nixpkgs wraps"
+        fi
 
         find ${hypr-de}/{bin,libexec} ${hypr-de-gaming}/{bin,libexec} -type f -executable | while read -r script; do
           interpreter=$(sed -n '1s/^#! *\([^ ]*\).*/\1/p' "$script")
@@ -225,7 +274,6 @@ in
           exit 1
         fi
         ${hypr-de}/bin/hypr-de-theme list | grep gradient
-        listener_python=$(sed -n '1s/^#!//p' ${hypr-de}/libexec/hypr-de/hypr-de-lock-listener)
         $listener_python -c 'from gi.repository import Gio, GLib'
 
         units=(${hypr-de}/lib/systemd/user/*.{service,path} ${hypr-de-gaming}/lib/systemd/user/*.service ${hypr-de-scene}/lib/systemd/user/*.service)
