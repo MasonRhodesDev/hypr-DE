@@ -54,7 +54,7 @@ for name in "${tripwired[@]}"; do
 done
 
 system=()
-for d in /usr /etc /opt /bin /sbin /lib /lib32 /lib64 /libx32; do
+for d in /usr /etc /opt /bin /sbin /lib /lib32 /lib64 /libx32 /nix/store; do
     if [ -L "$d" ]; then
         system+=(--symlink "$(readlink -- "$d")" "$d")
     elif [ -d "$d" ]; then

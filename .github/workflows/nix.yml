@@ -1,0 +1,38 @@
+name: Nix
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake-check:
+    name: nix flake check (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: Let the tests create their sandbox
+        run: sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Evaluate every system
+        run: nix flake check --all-systems --no-build
+      - name: Build and test
+        run: nix flake check -L --keep-going
+      - name: The development shell opens
+        run: nix develop -c cmake --version
