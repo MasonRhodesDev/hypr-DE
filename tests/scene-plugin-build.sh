@@ -59,7 +59,7 @@ if [ -z "$imports" ]; then
 else
     bad "the loader needs symbols a Hyprland upgrade can remove: $(tr '\n' ' ' <<<"$imports")"
 fi
-needed=$(readelf -dW "$loader" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | grep -vxE 'libc\.so\.6|libm\.so\.6|libstdc\+\+\.so\.6|libgcc_s\.so\.1')
+needed=$(readelf -dW "$loader" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | grep -vxE 'libc\.so\.6|libm\.so\.6|libstdc\+\+\.so\.6|libgcc_s\.so\.1|ld-linux-aarch64\.so\.1')
 if [ -z "$needed" ]; then
     ok "the loader links only the C and C++ runtimes"
 else
@@ -105,7 +105,7 @@ for module in "$loader" "$plugin"; do
     fi
 done
 
-loaded() { ldd "$1" | awk '$2 == "=>" && $3 ~ /^\// { print $3 }'; }
+loaded() { ldd "$1" | awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\// && $2 != "=>" { print $1 }'; }
 if hyprland=$(command -v Hyprland); then
     mapfile -t objects < <(printf '%s\n' "$hyprland"; loaded "$hyprland"; loaded "$plugin")
     provided=$(nm -D --defined-only "${objects[@]}" 2>/dev/null | awk 'NF >= 3 { sub(/@.*/, "", $NF); print $NF }' | sort -u)
