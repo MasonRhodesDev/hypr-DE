@@ -2,6 +2,9 @@
 if [ -n "${LOCK_POLICY_HYPRCTL_LIVE:-}" ] && [ "${HYPRLAND_INSTANCE_SIGNATURE:-}" = "${LOCK_POLICY_HYPRCTL_LIVE:-}" ]; then
     LOCK_POLICY_HYPRCTL_GONE=
 fi
+if [ -n "${LOCK_POLICY_CRASH_LOG:-}" ] && ! grep -qxF "${HYPRLAND_INSTANCE_SIGNATURE:-}" "$LOCK_POLICY_CRASH_LOG"; then
+    LOCK_POLICY_HYPRCTL_GONE=
+fi
 if [ "${1:-}" = locked ] && [ -n "${LOCK_POLICY_HYPRCTL_STALLS:-}" ] && [ -s "${LOCK_POLICY_HYPRCTL_STALLS:-}" ]; then
     turn=$(sed -n 1p "${LOCK_POLICY_HYPRCTL_STALLS:-}")
     sed -i 1d "${LOCK_POLICY_HYPRCTL_STALLS:-}"

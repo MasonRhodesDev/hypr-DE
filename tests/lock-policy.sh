@@ -1759,6 +1759,59 @@ last_logged=$(tail -n 1 "$LOCK_POLICY_LOG")
 end_crash_case
 echo "a session that lost its crashed lock with Hyprland is reported as unlocked when no locker starts"
 
+crash_log="$work/crash-log"
+every_start_crashes_hyprland() {
+    mk_lock '' "$1"
+    sed -i -e "s|^RESPAWN_WINDOW=.*|RESPAWN_WINDOW=2|" -e 's|^RELAUNCH_WAIT=.*|RELAUNCH_WAIT=10|' "$work/lock-cmd.sh"
+    : > "$crash_log"
+    : > "$gone"
+    : > "$LOCK_POLICY_LOG"
+    fake_hyprland crashed-instance Hyprland socket
+    (
+        relaunches=0
+        while [ "$relaunches" -lt 6 ]; do
+            i=0
+            crashes=$(grep -c . "$crash_log" || true)
+            while [ "$crashes" -le "$relaunches" ] && [ "$i" -lt "$poll_limit" ]; do
+                sleep 0.1
+                i=$((i + 1))
+                crashes=$(grep -c . "$crash_log" || true)
+            done
+            [ "$crashes" -gt "$relaunches" ] || exit 0
+            sleep "$2"
+            relaunches=$((relaunches + 1))
+            fake_hyprland "relaunched-$relaunches" Hyprland socket
+        done
+    ) &
+    relauncher=$!
+    status=0
+    LOCK_POLICY_CRASH_LOG="$crash_log" lock_from crashed-instance
+    kill "$relauncher" 2>/dev/null || true
+    wait "$relauncher" 2>/dev/null || true
+    assert_status 1
+    crashes=$(grep -c . "$crash_log" || true)
+    [ "$crashes" = 4 ] || {
+        echo "expected the lock to give up after 4 crashes, got $crashes" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+}
+end_repeated_crashes() {
+    end_crash_case
+    rm -rf "$crash_log" "$work"/hypr/relaunched-*
+}
+every_start_crashes_hyprland terminate 0.5
+last_logged=$(tail -n 1 "$LOCK_POLICY_LOG")
+[ "$last_logged" = 'loginctl:terminate-session 7' ] || {
+    echo "a Hyprland that crashes on every lock did not reach the failsafe: $last_logged" >&2; exit 1; }
+end_repeated_crashes
+: > "$lockfile"
+every_start_crashes_hyprland warn 2.5
+last_logged=$(tail -n 1 "$LOCK_POLICY_LOG")
+case $last_logged in
+    'notify-send:-u critical -a hypr-de Screen lock failed '*) ;;
+    *) echo "a Hyprland that comes back locked and crashes on every respawn did not reach the failsafe: $last_logged" >&2; exit 1 ;;
+esac
+end_repeated_crashes
+echo "a Hyprland that crashes each time vigil-lock starts reaches the failsafe, whether it comes back unlocked or locked"
+
 mk_lock
 sed -i -e 's|^RELAUNCH_WAIT=.*|RELAUNCH_WAIT=3|' -e 's|^CRASHED_EXIT_WAIT=.*|CRASHED_EXIT_WAIT=2|' "$work/lock-cmd.sh"
 mkdir -p "$work/hypr/crashed-instance"

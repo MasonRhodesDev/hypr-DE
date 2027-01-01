@@ -3,6 +3,14 @@ if [ "${1:-}" = --hold ]; then
     while :; do sleep 1; done
 fi
 printf 'vigil-lock:%s\n' "$*" >> "$LOCK_POLICY_LOG"
+if [ -n "${LOCK_POLICY_CRASH_LOG:-}" ]; then
+    if ! grep -qxF "${HYPRLAND_INSTANCE_SIGNATURE:-}" "$LOCK_POLICY_CRASH_LOG"; then
+        hyprland_pid=$(sed -n 1p "${XDG_RUNTIME_DIR:-}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock")
+        printf '%s\n' "${HYPRLAND_INSTANCE_SIGNATURE:-}" >> "$LOCK_POLICY_CRASH_LOG"
+        kill -9 "$hyprland_pid"
+    fi
+    exit 1
+fi
 if [ -n "${LOCK_POLICY_VIGIL_CRASHES:-}" ]; then
     if [ ! -e "${LOCK_POLICY_HYPRCTL_GONE:-}" ]; then
         hyprland_pid=$(sed -n 1p "${XDG_RUNTIME_DIR:-}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock")
