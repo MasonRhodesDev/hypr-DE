@@ -367,7 +367,7 @@ run_lock_test() {
     enable_autologin
     wait_session
     echo "== lock-survival check"
-    guest_ssh 'bash -s' <"$HERE/lock-check.sh"
+    guest_ssh "bash -s -- $(printf %q "$PASSWORD")" <"$HERE/lock-check.sh"
 }
 
 run_upgrade_test() {
