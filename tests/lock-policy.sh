@@ -1584,6 +1584,115 @@ rm -f "$gone"
 rm -f "$marker"
 echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland instance unless the one Hyprland relaunched on this display, socket and all, answers locked, says when it cannot tell whether the session is locked, does not take a pgrep that cannot tell for a live locker when hyprctl gives no answer, and otherwise runs the configured failsafe, starting no locker"
 
+restore_unset="$work/restore-unset"
+kept_restore="$work/hypr-de-lock-restore-$display"
+take_over='hyprctl:eval hl.config({ misc = { allow_session_lock_restore = true } })
+vigil-lock:--wait --no-warn --grace 0'
+await() {
+    complaint=$1
+    shift
+    i=0
+    until "$@"; do
+        if [ "$i" -ge "$poll_limit" ]; then
+            [ -n "$complaint" ] || return 0
+            echo "$complaint" >&2
+            cat "$LOCK_POLICY_LOG" "$LOCK_POLICY_JOURNAL" >&2
+            exit 1
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+watcher_count_is() {
+    count=$(watchers)
+    [ "$count" = "$1" ]
+}
+lock_from() {
+    status=0
+    env HYPRLAND_INSTANCE_SIGNATURE="$1" LOCK_POLICY_HYPRCTL_GONE="$gone" LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
+        LOCK_POLICY_LOCK_FILE="$lockfile" LOCK_POLICY_RESTORE_UNSET="$restore_unset" \
+        LOCK_POLICY_RESTORE="${2:-$LOCK_POLICY_RESTORE}" LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 \
+        WAYLAND_DISPLAY="$display" "$work/lock-cmd.sh" 2>>"$work/stderr" || status=$?
+}
+lock_then_crash() {
+    mk_lock '' terminate '' 1
+    sed -i "s|^RELAUNCH_WAIT=.*|RELAUNCH_WAIT=$2|" "$work/lock-cmd.sh"
+    rm -rf "$lockfile" "$marker" "$respawns" "$gone" "$restore_unset" "$kept_restore"
+    : > "$LOCK_POLICY_LOG"
+    : > "$LOCK_POLICY_JOURNAL"
+    fake_hyprland crashed-instance Hyprland socket
+    crashed_pid=$fake_pid
+    lock_from crashed-instance
+    assert_status 0
+    await "the lock before the crash started no watcher" watcher_count_is 1
+    await '' test -s "$kept_restore"
+    if [ "$1" = unwatched ]; then
+        stop_watchers
+        await "the watcher could not be stopped" watcher_count_is 0
+    fi
+    : > "$LOCK_POLICY_LOG"
+    : > "$gone"
+    : > "$restore_unset"
+    kill -9 "$crashed_pid"
+    wait "$crashed_pid" 2>/dev/null || true
+    stop_holders
+}
+end_crash_case() {
+    stop_watchers
+    stop_holders
+    stop_fake_hyprlands
+    rm -rf "$lockfile" "$marker" "$respawns" "$gone" "$restore_unset" "$kept_restore" "$work/hypr/crashed-instance"
+}
+
+lock_then_crash watched "$slow_bound"
+sleep 1
+fake_hyprland relaunched-instance Hyprland socket
+await "no locker came back after Hyprland crashed while locked:" grep -q '^vigil-lock:' "$LOCK_POLICY_LOG"
+assert_log "$take_over"
+await "the relaunched Hyprland refused the new locker" test -s "$LOCK_POLICY_HOLDERS"
+await "nothing watches the locker that came back" watcher_count_is 1
+end_crash_case
+echo "when Hyprland crashes while locked and comes back in safe mode, the watcher puts a locker on the new instance"
+
+for request in crashed-instance relaunched-instance; do
+    lock_then_crash unwatched "$slow_bound"
+    if [ "$request" = crashed-instance ]; then
+        (sleep 1; fake_hyprland relaunched-instance Hyprland socket) &
+    else
+        fake_hyprland relaunched-instance Hyprland socket
+    fi
+    lock_from "$request"
+    assert_status 0
+    assert_log "$take_over
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = 'on' })"
+    end_crash_case
+done
+echo "a lock request that comes while Hyprland is down, or from the new instance, recovers the lock and keeps the session"
+
+lock_then_crash unwatched "$slow_bound"
+fake_hyprland relaunched-instance Hyprland socket
+rm -f "$kept_restore"
+lock_from relaunched-instance
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+end_crash_case
+lock_then_crash unwatched "$slow_bound"
+fake_hyprland relaunched-instance Hyprland socket
+rm -f "$restore_unset"
+lock_from relaunched-instance false
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+end_crash_case
+echo "a session that did not allow a new locker before the crash, or a new config that forbids one, still reaches the failsafe"
+
+lock_then_crash watched 1
+await "the watcher kept waiting for a Hyprland that never came back" watcher_count_is 0
+assert_log ''
+end_crash_case
+mk_lock
+echo "a watcher whose crashed Hyprland never comes back stops and starts no locker"
+
 mk_libexec session-locked.sh
 mk_libexec dpms-off-if-locked.sh
 LOCK_POLICY_COMPOSITOR_LOCKED=true "$work/session-locked.sh" || {

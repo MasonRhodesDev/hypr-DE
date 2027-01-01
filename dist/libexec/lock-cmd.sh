@@ -20,12 +20,16 @@ WATCH_INTERVAL=1
 COMPOSITOR_TRIES=3
 PGREP_TIMEOUT=2
 PGREP_RETRY_TIMEOUT=5
+RELAUNCH_WAIT=30
 
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 fail_marker="$runtime_dir/hypr-de-lock-failed"
 fallback_lock_file="$runtime_dir/hypr-de-lock.lock"
 respawn_log="$runtime_dir/hypr-de-lock-respawns"
-watch_lock_file="$runtime_dir/hypr-de-lock-watch-$(printf '%s' "${WAYLAND_DISPLAY:-}" | tr -c 'A-Za-z0-9._-' '_').lock"
+display_key=$(printf '%s' "${WAYLAND_DISPLAY:-}" | tr -c 'A-Za-z0-9._-' '_')
+watch_lock_file="$runtime_dir/hypr-de-lock-watch-$display_key.lock"
+restore_allowed_file="$runtime_dir/hypr-de-lock-restore-$display_key"
+not_relaunched=
 crashed_at_entry=0
 started_locker=0
 locker_gone=0
@@ -60,13 +64,64 @@ release_idle_inhibitor() {
     return 0
 }
 
+hyprland_dead() {
+    ! grep -q '^CoreDumping:[[:space:]]*0$' "/proc/$1/status" 2>/dev/null
+}
+
 # Hyprland removes its instance's hyprland.lock when it exits and leaves a dead pid there when it
 # crashes.
 compositor_gone() {
     [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || return 1
     hypr_pid=$(sed -n 1p "$runtime_dir/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.lock" 2>/dev/null)
     case $hypr_pid in ''|*[!0-9]*) return 0 ;; esac
-    [ ! -d "/proc/$hypr_pid" ]
+    hyprland_dead "$hypr_pid"
+}
+
+compositor_crashed() {
+    [ -s "$runtime_dir/hypr/$1/hyprland.lock" ] || return 1
+    crashed_pid=$(sed -n 1p "$runtime_dir/hypr/$1/hyprland.lock" 2>/dev/null)
+    hyprland_dead "${crashed_pid:-none}"
+}
+
+relaunched_instance() {
+    relaunched=
+    own_uid=$(id -u)
+    for instance_lock in "$runtime_dir"/hypr/*/hyprland.lock; do
+        [ -f "$instance_lock" ] || continue
+        candidate=${instance_lock%/hyprland.lock}
+        candidate=${candidate##*/}
+        [ "$candidate" != "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || continue
+        candidate_pid=$(sed -n 1p "$instance_lock" 2>/dev/null)
+        candidate_display=$(sed -n 2p "$instance_lock" 2>/dev/null)
+        case $candidate_pid in ''|*[!0-9]*) continue ;; *) ;; esac
+        if hyprland_dead "$candidate_pid" || [ "$candidate_display" != "${WAYLAND_DISPLAY:-}" ]; then
+            continue
+        fi
+        candidate_uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "/proc/$candidate_pid/status" 2>/dev/null) || continue
+        [ "$candidate_uid" = "$own_uid" ] || continue
+        candidate_comm=$(cat "/proc/$candidate_pid/comm" 2>/dev/null) || continue
+        [ "$candidate_comm" = Hyprland ] || continue
+        [ -S "$runtime_dir/hypr/$candidate/.socket.sock" ] || continue
+        [ -z "$relaunched" ] || return 1
+        relaunched=$candidate
+    done
+    [ -n "$relaunched" ]
+}
+
+follow_relaunched_hyprland() {
+    [ "$not_relaunched" != "$HYPRLAND_INSTANCE_SIGNATURE" ] || return 1
+    give_up_at=$(( $(now) + RELAUNCH_WAIT ))
+    until relaunched_instance; do
+        at_now=$(now)
+        if ! compositor_crashed "$HYPRLAND_INSTANCE_SIGNATURE" || [ "$at_now" -ge "$give_up_at" ]; then
+            not_relaunched=$HYPRLAND_INSTANCE_SIGNATURE
+            return 1
+        fi
+        [ ! -d "/proc/$crashed_pid" ] || give_up_at=$((at_now + RELAUNCH_WAIT))
+        sleep 0.2
+    done
+    log "Hyprland runs again on $WAYLAND_DISPLAY as instance $relaunched; asking it instead"
+    HYPRLAND_INSTANCE_SIGNATURE=$relaunched
 }
 
 # Returns 0 when the compositor answers locked, 1 when it answers unlocked or is gone, and 2 when a
@@ -81,8 +136,12 @@ compositor_locked() {
             false) return 1 ;;
         esac
         if compositor_gone; then
-            log "Hyprland instance $HYPRLAND_INSTANCE_SIGNATURE is gone, so there is no lock to hold"
             instance_gone=1
+            if follow_relaunched_hyprland; then
+                asks=$COMPOSITOR_TRIES
+                continue
+            fi
+            log "Hyprland instance $HYPRLAND_INSTANCE_SIGNATURE is gone, so there is no lock to hold"
             return 1
         fi
         asks=$((asks - 1))
@@ -436,6 +495,32 @@ restore_off() {
     return 1
 }
 
+restore_on() {
+    timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | grep -qE '^(int: 1|bool: (true|1))$'
+}
+
+restore_unset() {
+    timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | grep -qx 'set: false'
+}
+
+record_restore_setting() {
+    if restore_on; then
+        ( printf '%s\n' "${HYPRLAND_INSTANCE_SIGNATURE:-}" > "$restore_allowed_file" ) 2>/dev/null \
+            || log "cannot write $restore_allowed_file; if Hyprland crashes, no locker can take over the lock"
+    elif restore_off; then
+        rm -f "$restore_allowed_file" 2>/dev/null
+    fi
+}
+
+restore_as_before_crash() {
+    allowed_instance=$(sed -n 1p "$restore_allowed_file" 2>/dev/null)
+    [ -n "$allowed_instance" ] || return 1
+    compositor_crashed "$allowed_instance" || return 1
+    log "Hyprland crashed and came back without the config that lets a new locker take over; turning misc:allow_session_lock_restore on again"
+    timeout 2 hyprctl eval 'hl.config({ misc = { allow_session_lock_restore = true } })' >/dev/null 2>&1
+    restore_on
+}
+
 # Counts every respawn, failed or not, across runs, so a locker that keeps crashing reaches the
 # failsafe instead of looping. A stamp later than now is not this boot's (an older version wrote the
 # wall clock), so it is dropped.
@@ -484,7 +569,7 @@ recover_crashed_lock() {
             [ -n "$lockers" ] || [ "$fallback_lock_state" != held ] || locker_gone=1
             ;;
     esac
-    if restore_off; then
+    if restore_off && ! { restore_unset && restore_as_before_crash; }; then
         settled_after_no_answer
         settled=$?
         [ "$settled" -eq 1 ] || return "$settled"
@@ -504,6 +589,10 @@ recover_crashed_lock() {
             return 0
         fi
         log "the respawned vigil-lock exited $status without taking the lock"
+        if compositor_gone && follow_relaunched_hyprland; then
+            recover_crashed_lock
+            return
+        fi
     done
     if [ "$started_locker" = 1 ]; then
         log "vigil-lock could not take over the crashed lock screen within $RESPAWN_MAX attempts in ${RESPAWN_WINDOW}s"
@@ -568,6 +657,7 @@ watch_lockers() {
         if [ "$lockers" = '?' ]; then
             sleep "$WATCH_INTERVAL"
         else
+            record_restore_setting
             for pid in $lockers; do
                 while [ -d "/proc/$pid" ] && ! zombie "$pid"; do sleep "$WATCH_INTERVAL"; done
             done
@@ -579,39 +669,10 @@ watch_lockers() {
     done
 }
 
-relaunched_instance() {
-    relaunched=
-    own_uid=$(id -u)
-    for instance_lock in "$runtime_dir"/hypr/*/hyprland.lock; do
-        [ -f "$instance_lock" ] || continue
-        candidate=${instance_lock%/hyprland.lock}
-        candidate=${candidate##*/}
-        [ "$candidate" != "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || continue
-        candidate_pid=$(sed -n 1p "$instance_lock" 2>/dev/null)
-        candidate_display=$(sed -n 2p "$instance_lock" 2>/dev/null)
-        case $candidate_pid in ''|*[!0-9]*) continue ;; *) ;; esac
-        if [ ! -d "/proc/$candidate_pid" ] || [ "$candidate_display" != "${WAYLAND_DISPLAY:-}" ]; then
-            continue
-        fi
-        candidate_uid=$(sed -n 's/^Uid:[[:space:]]*\([0-9]*\).*/\1/p' "/proc/$candidate_pid/status" 2>/dev/null) || continue
-        [ "$candidate_uid" = "$own_uid" ] || continue
-        candidate_comm=$(cat "/proc/$candidate_pid/comm" 2>/dev/null) || continue
-        [ "$candidate_comm" = Hyprland ] || continue
-        [ -S "$runtime_dir/hypr/$candidate/.socket.sock" ] || continue
-        [ -z "$relaunched" ] || return 1
-        relaunched=$candidate
-    done
-    [ -n "$relaunched" ]
-}
-
 deadline_failsafe() {
     compositor_locked
     compositor=$?
-    if [ "$instance_gone" = 1 ] && relaunched_instance; then
-        log "Hyprland runs again on $WAYLAND_DISPLAY as instance $relaunched; asking it instead"
-        HYPRLAND_INSTANCE_SIGNATURE=$relaunched
-        compositor_locked
-        compositor=$?
+    if [ "$instance_gone" = 1 ]; then
         [ "$compositor" -eq 0 ] && locker_alive && return 0
     elif [ "$compositor" -ne 1 ]; then
         live_lockers
