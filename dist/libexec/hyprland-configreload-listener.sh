@@ -47,22 +47,19 @@ socat -U - "UNIX-CONNECT:$socket_path" | while IFS= read -r line; do
             echo "$(date '+%Y-%m-%d %H:%M:%S') - Config reloaded, restarting waybar..."
             (sleep 1 && systemctl --user restart waybar) &
             ;;
-        monitoradded\>\>*|monitoraddedv2\>\>*)
+        monitoraddedv2\>\>*)
             echo "$(date '+%Y-%m-%d %H:%M:%S') - Monitor change: $line"
             if [[ -x "$XWAYLAND_PRIMARY_SCRIPT" ]]; then
                 (sleep 1 && "$XWAYLAND_PRIMARY_SCRIPT") &
             fi
-            name="${line#*>>}"; name="${name%%,*}"
-            case "$line" in monitoraddedv2*) name=$(printf '%s' "${line#*>>}" | cut -d, -f2);; esac
+            IFS=, read -r _ name _ <<<"${line#*>>}"
             (sleep 2 && "@LIBEXECDIR@/blank-guard.sh" "$name") &
             check_bar
             ;;
         monitorremoved\>\>*)
             echo "$(date '+%Y-%m-%d %H:%M:%S') - Monitor change: $line"
-            if [[ -x "$XWAYLAND_PRIMARY_SCRIPT" ]]; then
-                (sleep 1 && "$XWAYLAND_PRIMARY_SCRIPT") &
-            fi
             check_bar
             ;;
+        *) ;;
     esac
 done
