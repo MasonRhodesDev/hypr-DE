@@ -329,6 +329,18 @@ again, because the session could be unlocked by then.
 A run that could not take the lock file does not use such a list: it starts no
 fallback on it, leaves the session locked and only logs why.
 
+When Hyprland itself crashes while the session is locked, `start-hyprland`
+starts it again, locked, in safe mode. Safe mode loads none of hypr-DE's config,
+so Super+L does nothing there and Hyprland refuses a new locker. The watcher
+outlives the crash. It waits for the new Hyprland on the same display, turns
+`misc:allow_session_lock_restore` on there, and respawns vigil-lock as above.
+A lock request during the crash or after it does the same. The option is turned
+on only when it was on before the crash (the watcher keeps that in
+`$XDG_RUNTIME_DIR/hypr-de-lock-restore-<display>`) and the new config does not
+set it. Otherwise the failsafe below runs. The wait ends 30 s after the crashed
+Hyprland is gone. After you unlock, the session still runs on the safe mode
+config: log out and in again to get yours back.
+
 If your Hyprland config sets `misc:allow_session_lock_restore = false`, no
 locker can take a crashed lock screen over, so a request on it goes straight
 to the failsafe below and the journal says why.
