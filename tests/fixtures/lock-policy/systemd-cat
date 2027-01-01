@@ -8,6 +8,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ "${LOCK_POLICY_JOURNAL_STATUS:-0}" -ne 0 ] && exit "$LOCK_POLICY_JOURNAL_STATUS"
+if [ "${LOCK_POLICY_HANG:-}" = systemd-cat ] && [ $# -eq 0 ]; then
+    echo "$$" > "${LOCK_POLICY_HUNG:-}"
+    exec sleep 60
+fi
 if [ $# -eq 0 ]; then
     while IFS= read -r line; do
         printf '%s: %s\n' "$ident" "$line" >> "$LOCK_POLICY_JOURNAL"

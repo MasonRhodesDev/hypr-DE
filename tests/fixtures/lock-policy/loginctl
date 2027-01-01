@@ -1,4 +1,10 @@
 #!/bin/sh
+case "${LOCK_POLICY_HANG:-}:$*" in
+    loginctl-hint:*LockedHint*|loginctl-id:*' Id '*)
+        echo "$$" > "${LOCK_POLICY_HUNG:-}"
+        exec sleep 60 ;;
+    *) ;;
+esac
 case "${1:-}" in
     show-session)
         case "${2:-}" in
