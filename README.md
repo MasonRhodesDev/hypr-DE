@@ -319,9 +319,15 @@ a time respawns, under the same lock file as the fallbacks. Respawns are counted
 in `$XDG_RUNTIME_DIR/hypr-de-lock-respawns`: after 3 in 30 s the fallbacks run,
 then the failsafe, so a locker that keeps crashing ends the session rather than
 loop. Each step is logged as `hypr-de-lock`. When `pgrep` showed that the
-locker was gone and then stops answering, the fallbacks still run. If none can,
-the session stays locked and a critical notification says "Lock screen may have
-crashed", because ending it takes a `pgrep` that lists no locker.
+locker was gone and then stops answering, and Hyprland says that the session is
+locked, the fallbacks still run. If none is installed, or each one is refused
+and Hyprland still says locked, the session stays locked and a critical
+notification says "Lock screen may have crashed", because that earlier list does
+not prove the crash. After a refused fallback the failsafe below runs in two
+cases: `pgrep` works again and lists no locker, or Hyprland stops answering
+again, because the session could be unlocked by then.
+A run that could not take the lock file does not use such a list: it starts no
+fallback on it, leaves the session locked and only logs why.
 
 If your Hyprland config sets `misc:allow_session_lock_restore = false`, no
 locker can take a crashed lock screen over, so a request on it goes straight

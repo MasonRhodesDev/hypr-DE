@@ -1007,7 +1007,10 @@ cat > "$work/scripted/pgrep" <<SCRIPTED
 if [ -s "\$XDG_RUNTIME_DIR/pgrep-answers" ]; then
     answer=\$(sed -n 1p "\$XDG_RUNTIME_DIR/pgrep-answers")
     sed -i 1d "\$XDG_RUNTIME_DIR/pgrep-answers"
-    [ "\$answer" != fail ] || exit 2
+    case \$answer in
+        fail) exit 2 ;;
+        alive*) echo "\${answer#alive }"; exit 0 ;;
+    esac
 fi
 exec "$fixtures/pgrep" "\$@"
 SCRIPTED
@@ -1015,6 +1018,7 @@ chmod +x "$work/scripted/pgrep"
 kept='logind-idle-control:disable
 hyprctl:dispatch hl.dsp.dpms({ action = '\''on'\'' })'
 ended='loginctl:terminate-session 7'
+unproven='notify-send:-u critical -a hypr-de Lock screen may have crashed The session is still locked. If nothing can unlock it, switch to a TTY (Ctrl+Alt+F2) to recover.'
 late_answer() {
     restore_setting=$1 budget=$2 fallback=$3 pgrep_lists=$4 silent_asks=$5 pgrep_failures=$6 want_status=$7 want_log=$8
     work="$work/late-$9"
@@ -1031,8 +1035,20 @@ late_answer() {
         *) ;;
     esac
     mk_lock "$fallback" terminate '' 0 2
-    yes stall | head -n "$silent_asks" > "$work/stalls"
-    { yes list | head -n "$pgrep_lists"; yes fail | head -n "$pgrep_failures"; } > "$work/pgrep-answers"
+    unasked=${silent_asks#"${silent_asks%:*}"}
+    unasked=${unasked#:}
+    turn=stall
+    for asks in $(printf '%s' "${silent_asks%:*}" | tr , ' '); do
+        yes "$turn" | head -n "$asks"
+        if [ "$turn" = stall ]; then turn=answer; else turn=stall; fi
+    done > "$work/stalls"
+    { yes list | head -n "$pgrep_lists"; yes fail | head -n "${pgrep_failures%,alive}"; } > "$work/pgrep-answers"
+    survivor=
+    if [ "${pgrep_failures%,alive}" != "$pgrep_failures" ]; then
+        WAYLAND_DISPLAY=$display sleep 60 &
+        survivor=$!
+        yes "alive $survivor" | head -n 5 >> "$work/pgrep-answers"
+    fi
     if [ "$budget" = contended ]; then
         sed -i 's/^FALLBACK_WAIT=.*/FALLBACK_WAIT=1/' "$work/lock-cmd.sh"
         flock "$work/hypr-de-lock.lock" sleep 45 &
@@ -1044,9 +1060,13 @@ late_answer() {
     fi
     case $want_log in
         kept) want_log=$kept ;;
-        notified) want_log="notify-send:-u critical -a hypr-de Lock screen may have crashed The session is still locked. If nothing can unlock it, switch to a TTY (Ctrl+Alt+F2) to recover.
+        notified) want_log="$unproven
 $kept" ;;
         fallback-kept) want_log="swaylock:
+$kept" ;;
+        fallback-twice-notified) want_log="swaylock:
+swaylock:
+$unproven
 $kept" ;;
         fallback-ended) want_log="swaylock:
 $ended" ;;
@@ -1060,9 +1080,12 @@ $ended" ;;
     LOCK_POLICY_HYPRCTL_STALLS="$work/stalls" LOCK_POLICY_RESTORE=$restore_setting LOCK_POLICY_COMPOSITOR_LOCKED=true \
         LOCK_POLICY_VIGIL_STATUS=1 LOCK_POLICY_SWAYLOCK_STATUS=$refused \
         LOCK_POLICY_EXTRA_PATH="$scripted:$fallback_fixtures" run_lock
+    [ -z "$survivor" ] || kill "$survivor" 2>/dev/null || true
     assert_status "$want_status"
     assert_log "$want_log"
-    [ ! -s "$work/stalls" ] || { echo "hyprctl was not asked often enough, so the case proves nothing" >&2; exit 1; }
+    left=$(wc -l < "$work/stalls")
+    [ "$left" -eq "${unasked:-0}" ] || {
+        echo "hyprctl was not asked as often as the case needs, so it proves nothing" >&2; exit 1; }
     claimed=0
     grep -q 'could not take over the crashed lock screen within' "$work/stderr" && claimed=1
     tried=0
@@ -1093,6 +1116,11 @@ true free - 0 6 20 1 respawns-ended
 true used takes-over 2 6 20 0 fallback-kept
 true used - 2 6 20 0 notified
 true contended takes-over 2 6 20 0 kept
+true used swaylock 2 6 20 0 fallback-twice-notified
+true used swaylock 2 6 1,alive 0 fallback-twice-notified
+true used swaylock 2 6 1 1 fallback-twice-ended
+true used - 2 6,1,3:3 20 0 notified
+true used swaylock 2 6,1,3 20 1 fallback-twice-ended
 LATE_ANSWERS
 row=0
 failed_rows=0
@@ -1100,13 +1128,13 @@ for pid in $late_runs; do
     row=$((row + 1))
     wait "$pid" || { echo "late answer row $row failed:" >&2; cat "$work/late-$row.out" >&2; failed_rows=1; }
 done
-[ "$failed_rows" = 0 ] && [ "$row" = 14 ] || { echo "of 14 late answer rows, $row ran and not all passed" >&2; exit 1; }
-echo "a lock that hyprctl confirms late is left alone while pgrep cannot tell and the run has started no locker, with restore off or the respawns used up; it reaches the failsafe once pgrep lists no locker, a fallback was refused or vigil-lock failed to confirm it"
-echo "a lock screen that pgrep showed to be gone goes on to a fallback when pgrep can no longer tell, and with no fallback the session stays locked and the user is told"
+[ "$failed_rows" = 0 ] && [ "$row" = 19 ] || { echo "of 19 late answer rows, $row ran and not all passed" >&2; exit 1; }
+echo "a lock that hyprctl confirms late is left alone while pgrep cannot tell and the run has started no locker, with restore off or the respawns used up; it reaches the failsafe once pgrep lists no locker, a fallback was refused with no earlier list of pgrep, or vigil-lock failed to confirm it"
+echo "a lock screen that pgrep showed to be gone goes on to a fallback when pgrep can no longer tell, and with no fallback, or one that is refused, the session stays locked and the user is told; it ends only if pgrep lists no locker again or Hyprland stops answering after the refusal"
 
-mk_lock
+mk_lock '' terminate '' 0 2
 sed -i 's/^FALLBACK_WAIT=.*/FALLBACK_WAIT=1/' "$work/lock-cmd.sh"
-flock "$work/hypr-de-lock.lock" sleep 60 &
+flock "$work/hypr-de-lock.lock" sleep 120 &
 busy=$!
 i=0
 while flock -n "$work/hypr-de-lock.lock" true && [ "$i" -lt "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
@@ -1122,6 +1150,13 @@ grep -q 'leaving the failsafe to that attempt' "$work/stderr" || {
 LOCK_POLICY_COMPOSITOR_LOCKED=false run_lock --failsafe
 assert_status 1
 assert_log 'loginctl:terminate-session 7'
+: > "$slow"
+: > "$LOCK_POLICY_LOG"
+LOCK_POLICY_HYPRCTL_SLOW=$slow run_lock --failsafe
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+rm -f "$slow"
+: > "$LOCK_POLICY_LOG"
 "${real_pgrep%pgrep}pkill" -P "$busy" 2>/dev/null || true
 kill "$busy" 2>/dev/null || true
 wait "$busy" 2>/dev/null || true
@@ -1131,7 +1166,42 @@ LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
 assert_status 1
 assert_log 'loginctl:terminate-session 7'
 rm -f "$marker"
-echo "the deadline failsafe does not end a locked session that another attempt is still recovering, and ends an unlocked one"
+echo "the deadline failsafe does not end a locked session that another attempt is still recovering, and ends an unlocked one and one that Hyprland does not answer for"
+
+for attempt_shell in sh bash dash; do
+    command -v "$attempt_shell" >/dev/null 2>&1 || {
+        echo "skip: no $attempt_shell to run lock-cmd.sh under"; continue; }
+    set -- "$attempt_shell"
+    [ "$attempt_shell" != bash ] || set -- bash --posix
+    for helper in systemd-run systemd-cat loginctl-hint loginctl-id; do
+        mk_lock
+        sed -i 's/^FALLBACK_WAIT=.*/FALLBACK_WAIT=1/' "$work/lock-cmd.sh"
+        rm -f "$marker" "$respawns" "$work/hung"
+        : > "$LOCK_POLICY_LOG"
+        LOCK_POLICY_HANG=$helper LOCK_POLICY_HUNG="$work/hung" LOCK_POLICY_COMPOSITOR_LOCKED=true LOCK_POLICY_VIGIL_STATUS=1 \
+            env -u XDG_SESSION_ID WAYLAND_DISPLAY="$display" "$@" "$work/lock-cmd.sh" 2>>"$work/stderr" &
+        attempt=$!
+        i=0
+        while [ ! -s "$work/hung" ] && [ "$i" -lt "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
+        orphan=$(cat "$work/hung")
+        echo "$orphan" >> "$LOCK_POLICY_HOLDERS"
+        : > "$LOCK_POLICY_LOG"
+        LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
+        assert_status 0
+        assert_log ''
+        kill -9 "$attempt"
+        wait "$attempt" 2>/dev/null || true
+        LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock --failsafe
+        [ -d "/proc/$orphan" ] || { echo "$helper did not outlive its run, so the case proves nothing" >&2; exit 1; }
+        [ "$status" = 1 ] || {
+            echo "$attempt_shell: a hung $helper that outlived its run still counts as a running recovery" >&2; exit 1; }
+        assert_log 'loginctl:terminate-session 7'
+        stop_holders
+    done
+done
+set --
+rm -f "$marker" "$respawns" "$work/hung"
+echo "a live attempt keeps the lock file while one of its helpers hangs, and a helper that outlives a killed attempt does not"
 
 await_watchers() {
     i=0
@@ -1153,6 +1223,7 @@ await_watchers 1
 read -r uptime _ < /proc/uptime
 printf '%s\n' "${uptime%.*}" "${uptime%.*}" > "$respawns"
 first=$(head -n1 "$LOCK_POLICY_HOLDERS")
+printf 'stall\n%.0s' 1 2 3 > "$stalls"
 kill -9 "$first"
 second=
 i=0
@@ -1162,6 +1233,9 @@ while [ -z "$second" ] && [ "$i" -lt "$poll_limit" ]; do
     second=$(sed "/^$first\$/d" "$LOCK_POLICY_HOLDERS")
 done
 sleep 2
+if [ -s "$stalls" ] || ! grep -q 'no live locker was found and the compositor gives no answer' "$LOCK_POLICY_JOURNAL"; then
+    echo "the first pass of the watcher did not see a silent Hyprland, so the second proves nothing" >&2; exit 1
+fi
 printf 'stall\n%.0s' 1 2 3 4 5 6 > "$stalls"
 { echo list; yes fail | head -n 8; } > "$work/pgrep-answers"
 kill -9 "$second"
@@ -1177,7 +1251,7 @@ rm -rf "$lockfile" "$marker" "$respawns" "$stalls" "$work/pgrep-answers"
 await_watchers 0
 stop_holders
 mk_lock
-echo "each pass of the watcher forgets the lockers that an earlier pass started"
+echo "each pass of the watcher forgets the lockers that an earlier pass started or found gone"
 
 start_holder wayland-other
 rm -f "$marker" "$respawns"
@@ -1293,7 +1367,7 @@ fi
     echo "expected exactly one fallback lock:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
 [ "$(cat "$work/race.a") $(cat "$work/race.b")" = "0 0" ] || {
     echo "both racing runs must succeed, got $(cat "$work/race.a") $(cat "$work/race.b")" >&2; exit 1; }
-if grep -q 'going ahead anyway' "$work/stderr"; then
+if grep -q 'not waiting for it any longer' "$work/stderr"; then
     echo "the second run timed out on the fallback lock file: a locker kept it held" >&2; exit 1
 fi
 stop_holders

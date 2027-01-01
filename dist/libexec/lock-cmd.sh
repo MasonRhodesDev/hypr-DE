@@ -181,7 +181,8 @@ lock_held() {
 }
 
 locked_hint() {
-    [ "$(loginctl show-session "${XDG_SESSION_ID:-auto}" -p LockedHint --value 2>/dev/null || true)" = yes ]
+    hint=$(exec loginctl show-session "${XDG_SESSION_ID:-auto}" -p LockedHint --value 2>/dev/null)
+    [ "$hint" = yes ]
 }
 
 load_policy() {
@@ -355,7 +356,7 @@ fail_closed() {
         *)
             log "no locker succeeded; terminating the session rather than leaving it exposed or stuck (an operator can set failsafe=warn in $LOCK_CONF to keep it)"
             sid=${XDG_SESSION_ID:-}
-            [ -n "$sid" ] || sid=$(loginctl show-session "${XDG_SESSION_ID:-auto}" -p Id --value 2>/dev/null || true)
+            [ -n "$sid" ] || sid=$(exec loginctl show-session "${XDG_SESSION_ID:-auto}" -p Id --value 2>/dev/null)
             if [ -n "$sid" ]; then
                 loginctl terminate-session "$sid"
             else
@@ -390,9 +391,9 @@ serialised() {
                 fallback_lock_state=held
             else
                 fallback_lock_state=busy
-                log "another lock attempt held $fallback_lock_file for ${FALLBACK_WAIT}s; going ahead anyway"
+                log "another lock attempt held $fallback_lock_file for ${FALLBACK_WAIT}s; not waiting for it any longer"
             fi
-            "$@"
+            "$@" 9>&-
         } 9>> "$fallback_lock_file"
     else
         log "cannot take $fallback_lock_file; going ahead without serialising"
@@ -401,7 +402,7 @@ serialised() {
 }
 
 report_unproven_crash() {
-    log "the session is locked and its lock screen was gone earlier in this run, but pgrep cannot confirm that now; leaving the session locked"
+    log "the session is locked and its lock screen was gone earlier in this run, but pgrep does not confirm that now; leaving the session locked"
     timeout 5 notify-send -u critical -a hypr-de "Lock screen may have crashed" \
         "The session is still locked. If nothing can unlock it, switch to a TTY (Ctrl+Alt+F2) to recover." >/dev/null 2>&1 || true
 }
@@ -411,9 +412,9 @@ settled_after_no_answer() {
     compositor_locked
     case $? in
         0)
-            if [ "$started_locker" = 0 ] && locker_alive; then
-                if [ "$lockers" = '?' ] && [ "$locker_gone" = 1 ]; then
-                    [ "${1:-}" != before_fallback ] || return 1
+            if { [ "$started_locker" = 0 ] || [ "${1:-}" = crash_unproven ]; } && locker_alive; then
+                if [ "${1:-}" = crash_unproven ] || { [ "$lockers" = '?' ] && [ "$locker_gone" = 1 ]; }; then
+                    [ "${1:-}" != before_fallback ] || return 3
                     report_unproven_crash
                     return 0
                 fi
@@ -511,12 +512,20 @@ recover_crashed_lock() {
     fi
     settled_after_no_answer before_fallback
     settled=$?
-    [ "$settled" -eq 1 ] || return "$settled"
+    case $settled in
+        1) evidence= ;;
+        3) evidence=crash_unproven ;;
+        *) return "$settled" ;;
+    esac
     if fallback_lock; then
         rm -f "$fail_marker" 2>/dev/null || true
         return 0
     fi
-    settled_after_no_answer
+    if [ "$evidence" = crash_unproven ] && [ "$started_locker" = 0 ]; then
+        report_unproven_crash
+        return 0
+    fi
+    settled_after_no_answer "$evidence"
     settled=$?
     [ "$settled" -eq 1 ] || return "$settled"
     fail_closed

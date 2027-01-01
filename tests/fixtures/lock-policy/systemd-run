@@ -10,6 +10,10 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
+if [ "${LOCK_POLICY_HANG:-}" = systemd-run ] && [ "$*" = true ]; then
+    echo "$$" > "${LOCK_POLICY_HUNG:-}"
+    exec sleep 60
+fi
 case " $* " in
     *" --watch "*)
         if [ "${LOCK_POLICY_WATCH_SCOPE_STATUS:-0}" -ne 0 ]; then
