@@ -20,6 +20,10 @@ if [ "${1:-}" = eval ]; then
     [ "${2:-}" != 'hl.config({ misc = { allow_session_lock_restore = true } })' ] || rm -f "${LOCK_POLICY_RESTORE_UNSET:-}"
     exit 0
 fi
+if [ "${1:-}" = getoption ] && [ -s "${LOCK_POLICY_SETTING_STALLS:-}" ]; then
+    sed -i 1d "$LOCK_POLICY_SETTING_STALLS"
+    exit 1
+fi
 if [ "$*" = 'getoption misc:allow_session_lock_restore' ] && [ -e "${LOCK_POLICY_RESTORE_UNSET:-}" ]; then
     printf 'bool: false\nset: false\n'
     exit 0

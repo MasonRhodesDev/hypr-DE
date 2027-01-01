@@ -3,6 +3,22 @@ if [ "${1:-}" = --hold ]; then
     while :; do sleep 1; done
 fi
 printf 'vigil-lock:%s\n' "$*" >> "$LOCK_POLICY_LOG"
+if [ -n "${LOCK_POLICY_VIGIL_CRASHES:-}" ]; then
+    if [ ! -e "${LOCK_POLICY_HYPRCTL_GONE:-}" ]; then
+        hyprland_pid=$(sed -n 1p "${XDG_RUNTIME_DIR:-}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock")
+        if [ "$LOCK_POLICY_VIGIL_CRASHES" = locked ]; then
+            : > "$LOCK_POLICY_LOCK_FILE"
+            : > "$LOCK_POLICY_RESTORE_UNSET"
+        else
+            rm -f "$LOCK_POLICY_LOCK_FILE"
+        fi
+        kill -9 "$hyprland_pid"
+        : > "$LOCK_POLICY_HYPRCTL_GONE"
+        exit 1
+    fi
+    [ -S "${XDG_RUNTIME_DIR:-}/hypr/${LOCK_POLICY_HYPRCTL_LIVE:-}/.socket.sock" ] || exit 1
+    [ "${LOCK_POLICY_VIGIL_STATUS:-0}" = 0 ] || exit "$LOCK_POLICY_VIGIL_STATUS"
+fi
 [ "${LOCK_POLICY_VIGIL_HANG:-0}" = 1 ] && exec sleep 600
 [ -n "${LOCK_POLICY_VIGIL_LAG:-}" ] && sleep "$LOCK_POLICY_VIGIL_LAG"
 locked=${LOCK_POLICY_COMPOSITOR_LOCKED:-false}

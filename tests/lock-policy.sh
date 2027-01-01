@@ -1586,6 +1586,7 @@ echo "the deadline failsafe leaves a held lock alone, runs on a stale Hyprland i
 
 restore_unset="$work/restore-unset"
 kept_restore="$work/hypr-de-lock-restore-$display"
+setting_stalls="$work/setting-stalls"
 take_over='hyprctl:eval hl.config({ misc = { allow_session_lock_restore = true } })
 vigil-lock:--wait --no-warn --grace 0'
 await() {
@@ -1611,6 +1612,7 @@ lock_from() {
     status=0
     env HYPRLAND_INSTANCE_SIGNATURE="$1" LOCK_POLICY_HYPRCTL_GONE="$gone" LOCK_POLICY_HYPRCTL_LIVE=relaunched-instance \
         LOCK_POLICY_LOCK_FILE="$lockfile" LOCK_POLICY_RESTORE_UNSET="$restore_unset" \
+        LOCK_POLICY_SETTING_STALLS="$setting_stalls" \
         LOCK_POLICY_RESTORE="${2:-$LOCK_POLICY_RESTORE}" LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 \
         WAYLAND_DISPLAY="$display" "$work/lock-cmd.sh" 2>>"$work/stderr" || status=$?
 }
@@ -1641,7 +1643,7 @@ end_crash_case() {
     stop_watchers
     stop_holders
     stop_fake_hyprlands
-    rm -rf "$lockfile" "$marker" "$respawns" "$gone" "$restore_unset" "$kept_restore" "$work/hypr/crashed-instance"
+    rm -rf "$lockfile" "$marker" "$respawns" "$gone" "$restore_unset" "$kept_restore" "$work/hypr/crashed-instance" "$setting_stalls"
 }
 
 lock_then_crash watched "$slow_bound"
@@ -1692,6 +1694,96 @@ assert_log ''
 end_crash_case
 mk_lock
 echo "a watcher whose crashed Hyprland never comes back stops and starts no locker"
+
+printf 'stall\nstall\nstall\n' > "$setting_stalls"
+lock_then_crash unwatched "$slow_bound"
+fake_hyprland relaunched-instance Hyprland socket
+lock_from relaunched-instance
+assert_status 0
+logged_takeover=$(head -n 2 "$LOCK_POLICY_LOG")
+[ "$logged_takeover" = "$take_over" ] || {
+    echo "a watcher that got no answer about the restore option did not ask again" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
+end_crash_case
+lock_then_crash unwatched "$slow_bound"
+fake_hyprland relaunched-instance Hyprland socket
+printf 'stall\nstall\nstall\nstall\n' > "$setting_stalls"
+lock_from relaunched-instance
+assert_status 0
+assert_log "vigil-lock:--wait --no-warn --grace 0
+vigil-lock:--wait --no-warn --grace 0
+$take_over
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = 'on' })"
+end_crash_case
+echo "a missed answer about the restore option is asked again, before the crash and after it"
+
+locker_crashes_hyprland() {
+    mk_lock '' warn
+    fake_hyprland crashed-instance Hyprland socket
+    : > "$LOCK_POLICY_LOG"
+    (
+        i=0
+        until [ -e "$gone" ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
+        sleep 1
+        fake_hyprland relaunched-instance Hyprland socket
+    ) &
+    export LOCK_POLICY_VIGIL_CRASHES="$1" LOCK_POLICY_VIGIL_STATUS="$2"
+    lock_from crashed-instance
+    unset LOCK_POLICY_VIGIL_CRASHES LOCK_POLICY_VIGIL_STATUS
+}
+locker_crashes_hyprland unlocked 0
+assert_status 0
+assert_log "vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = 'on' })"
+[ -e "$lockfile" ] || { echo "the Hyprland that came back was left unlocked" >&2; exit 1; }
+end_crash_case
+locker_crashes_hyprland locked 0
+assert_status 0
+assert_log "vigil-lock:--wait --no-warn
+vigil-lock:--wait --no-warn
+$take_over
+logind-idle-control:disable
+hyprctl:dispatch hl.dsp.dpms({ action = 'on' })"
+end_crash_case
+echo "when Hyprland crashes while vigil-lock starts, the one that comes back gets locked, whether it came back locked or not"
+
+: > "$lockfile"
+locker_crashes_hyprland unlocked 1
+assert_status 1
+last_logged=$(tail -n 1 "$LOCK_POLICY_LOG")
+[ "$last_logged" = 'notify-send:-u critical -a hypr-de Screen NOT locked No screen locker could start. This session is unlocked.' ] || {
+    echo "a Hyprland that came back unlocked was reported as locked: $last_logged" >&2; exit 1; }
+end_crash_case
+echo "a session that lost its crashed lock with Hyprland is reported as unlocked when no locker starts"
+
+mk_lock
+sed -i -e 's|^RELAUNCH_WAIT=.*|RELAUNCH_WAIT=3|' -e 's|^CRASHED_EXIT_WAIT=.*|CRASHED_EXIT_WAIT=2|' "$work/lock-cmd.sh"
+mkdir -p "$work/hypr/crashed-instance"
+python3 -I -c '
+import os, signal, sys, time
+child = os.fork()
+if child == 0:
+    time.sleep(300)
+os.kill(child, signal.SIGKILL)
+with open(sys.argv[1], "w") as lock:
+    lock.write(f"{child}\n{sys.argv[2]}\n")
+time.sleep(300)
+' "$work/hypr/crashed-instance/hyprland.lock" "$display" &
+echo $! >> "$work/fake-hyprlands"
+await "the unreaped Hyprland never appeared" test -s "$work/hypr/crashed-instance/hyprland.lock"
+: > "$gone"
+: > "$LOCK_POLICY_LOG"
+status=0
+env HYPRLAND_INSTANCE_SIGNATURE=crashed-instance LOCK_POLICY_HYPRCTL_GONE="$gone" WAYLAND_DISPLAY="$display" \
+    timeout "$((slow_bound / 4))" "$work/lock-cmd.sh" --failsafe 2>>"$work/stderr" || status=$?
+assert_status 1
+assert_log 'loginctl:terminate-session 7'
+end_crash_case
+mk_lock
+echo "a crashed Hyprland whose process never goes away does not hold the failsafe back for good"
 
 mk_libexec session-locked.sh
 mk_libexec dpms-off-if-locked.sh
