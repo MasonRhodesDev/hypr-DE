@@ -91,7 +91,7 @@ emit | jq -e . >/dev/null 2>&1 && ok "junk first line -> valid JSON" || bad "jun
 echo
 echo "== the game focus service patches Steam's webhelper wrapper in one rename"
 res=$(cd "$root" && WORK="$work" python3 - <<'PY'
-import errno, importlib.util, os, subprocess, sys, types
+import errno, importlib.util, os, subprocess, sys, time, types
 work = os.environ["WORK"]
 os.environ["XDG_RUNTIME_DIR"] = work
 os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
@@ -162,7 +162,15 @@ for name in temp_files():
     os.unlink(os.path.join(steam, name))
 
 def sleeper(*argv):
-    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", *argv])
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", *argv])
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        with open(f"/proc/{process.pid}/cmdline", "rb") as cmdline:
+            if argv[-1].encode() in cmdline.read().split(b"\0"):
+                return process
+        time.sleep(0.01)
+    process.kill()
+    raise RuntimeError(f"the command line of {argv} never appeared")
 
 launched, mentioned = sleeper("SteamLaunch", "AppId=1"), sleeper("--title=SteamLaunch")
 try:
