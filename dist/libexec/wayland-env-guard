@@ -1,6 +1,7 @@
 #!/bin/bash
 set -u
 RUN="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+SOCKET_WAIT=10
 
 probe() {
     python3 - "$1" <<'EOF' 2>/dev/null
@@ -46,13 +47,30 @@ heal_portals() {
     fi
 }
 
-cur=$(env_get WAYLAND_DISPLAY)
-if [ -n "$cur" ] && probe "$RUN/$cur"; then
+keep_live_session() {
+    cur=$(env_get WAYLAND_DISPLAY)
+    [[ -n "$cur" ]] && probe "$RUN/$cur" || return 1
     [ -n "$(env_get HYPRLAND_INSTANCE_SIGNATURE)" ] && heal_portals 0
     exit 0
-fi
+}
 
-read -r sig sock < <(hyprctl instances -j 2>/dev/null | python3 -c '
+hyprland_starting() {
+    local dir pid="" changed
+    for dir in "$RUN"/hypr/*/; do
+        if [[ -e "$dir/hyprland.lock" ]]; then
+            read -r pid 2>/dev/null <"$dir/hyprland.lock"
+            [[ "$pid" =~ ^[0-9]+$ && -d "/proc/$pid" ]] && return 0
+        else
+            changed=$(stat -c %Y "$dir" 2>/dev/null) || continue
+            (( EPOCHSECONDS - changed < SOCKET_WAIT )) && return 0
+        fi
+    done
+    return 1
+}
+
+find_socket() {
+    local s
+    read -r sig sock < <(hyprctl instances -j 2>/dev/null | python3 -c '
 import json, os, sys
 try:
     insts = json.load(sys.stdin)
@@ -64,15 +82,26 @@ if live:
     live.sort(key=lambda i: i.get("time", 0))
     i = live[-1]
     print(i.get("instance", ""), i.get("wl_socket", ""))
-')
+    ')
 
-if [ -z "${sock:-}" ] || ! probe "$RUN/$sock"; then
-    sig=""
-    sock=""
-    for s in "$RUN"/wayland-*; do
-        [[ "$s" == *.lock ]] && continue
-        if probe "$s"; then sock="${s##*/}"; break; fi
+    if [ -z "${sock:-}" ] || ! probe "$RUN/$sock"; then
+        sig=""
+        sock=""
+        for s in "$RUN"/wayland-*; do
+            [[ "$s" == *.lock ]] && continue
+            if probe "$s"; then sock="${s##*/}"; break; fi
+        done
+    fi
+}
+
+keep_live_session
+find_socket
+if [[ -z "$sock" ]] && hyprland_starting; then
+    while (( SECONDS < SOCKET_WAIT )); do
+        sleep 0.5
+        keep_live_session
     done
+    find_socket
 fi
 [ -z "$sock" ] && exit 0
 

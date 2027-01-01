@@ -53,6 +53,7 @@ cat >"$work/bin/hyprctl" <<EOF
 #!/bin/sh
 echo "hyprctl \$*" >>"\$CASE/calls"
 [ "\$*" = "instances -j" ] || exit 1
+[ -d "\$CASE/run" ] && { echo "[]"; exit 0; }
 printf '[{"instance": "sig", "wl_socket": "wayland-1", "pid": $server, "time": 1}]\n'
 EOF
 chmod +x "$work/bin"/*
@@ -117,6 +118,75 @@ check "$(cat "$work/live/rc"):$(writes live | wc -l)" "0:0" "the guard exits 0 a
     "the guard changed a healthy session"
 
 echo
+echo "== a Hyprland that has no live socket yet gets a bounded wait"
+sockets=()
+live_socket() {
+    python3 -I -c '
+import socket, sys, time
+time.sleep(1)
+s = socket.socket(socket.AF_UNIX)
+s.bind(sys.argv[1])
+s.listen(8)
+time.sleep(60)
+' "$work/$1/run/wayland-7" &
+    sockets+=("$!")
+}
+late() {
+    mkdir -p "$work/$1/run/hypr/sig"
+    printf 'XDG_CURRENT_DESKTOP=Hyprland\n' >"$work/$1/env"
+    : >"$work/$1/calls"
+}
+guard_late() {
+    local c="$work/$1" started=$SECONDS
+    env -i PATH="$work/bin:/usr/bin:/bin" HOME="$work" XDG_RUNTIME_DIR="$c/run" CASE="$c" \
+        bash "$work/guard" >"$c/out" 2>&1
+    echo "$?" >"$c/rc"
+    echo "$(( SECONDS - started ))" >"$c/took"
+}
+outcome() {
+    local rc took wrote
+    rc=$(<"$work/$1/rc")
+    took=$(<"$work/$1/took")
+    wrote=$(writes "$1" | head -n1)
+    if (( took >= 7 )); then took=waited; else took=early; fi
+    printf '%s %s %s\n' "$rc" "$took" "${wrote:-nothing}"
+}
+sed 's/^SOCKET_WAIT=10$/SOCKET_WAIT=8/' "$guard" >"$work/guard"
+
+for c in starting locked exporting never crashed exited; do late "$c"; done
+echo "$server" >"$work/locked/run/hypr/sig/hyprland.lock"
+echo 4194305 >"$work/crashed/run/hypr/sig/hyprland.lock"
+touch -d '1 hour ago' "$work/locked/run/hypr/sig" "$work/exited/run/hypr/sig"
+for c in starting locked exporting; do live_socket "$c"; done
+(
+    until [[ -S "$work/exporting/run/wayland-7" ]]; do sleep 0.1; done
+    printf 'WAYLAND_DISPLAY=wayland-7\nHYPRLAND_INSTANCE_SIGNATURE=sig\n' >>"$work/exporting/env"
+) &
+sockets+=("$!")
+guards=()
+for c in starting locked exporting never crashed exited; do guard_late "$c" & guards+=("$!"); done
+wait "${guards[@]}"
+kill "${sockets[@]}" 2>/dev/null
+
+repointed="0 waited dbus-update-activation-environment --systemd WAYLAND_DISPLAY=wayland-7"
+got=$(outcome starting)
+check "$got" "$repointed" "a Hyprland with no lock file yet is repointed once its socket is live" \
+    "the guard gave up on a Hyprland that was still starting"
+got=$(outcome locked)
+check "$got" "$repointed" "so is one whose lock file names a live process" \
+    "the guard gave up on a running Hyprland"
+got=$(outcome exporting)
+check "$got" "0 early nothing" "a Hyprland that exports its own environment meanwhile is left alone" \
+    "the guard did not leave the export to Hyprland"
+got=$(outcome never)
+check "$got" "0 waited nothing" "a socket that never comes ends the wait" \
+    "the guard did not wait for the socket, or wrote something without one"
+got=$(outcome crashed)
+check "$got" "0 early nothing" "a crashed Hyprland gets no wait" "the guard waited for a Hyprland that crashed"
+got=$(outcome exited)
+check "$got" "0 early nothing" "nor does one that exited" "the guard waited for a Hyprland that exited"
+
+echo
 echo "== a failed portal is reset and started again"
 mkdir -p "$work/portal/failed"
 : >"$work/portal/failed/xdg-desktop-portal.service"
@@ -178,6 +248,38 @@ if [[ -e "$root/dist/systemd/user/wayland-env-guard.timer" ]]; then
 else
     ok "no timer polls the portal stack"
 fi
+
+echo
+echo "== an upgrade retires the timer that earlier versions enabled"
+mkdir -p "$work/setup/bin" "$work/setup/data/hypr" "$work/setup/config/systemd/user/timers.target.wants"
+wants="$work/setup/config/systemd/user/timers.target.wants/wayland-env-guard.timer"
+ln -s /usr/lib/systemd/user/wayland-env-guard.timer "$wants"
+: >"$work/setup/data/hypr/xdph.conf"
+cat >"$work/setup/bin/systemctl" <<'EOF'
+#!/bin/sh
+echo "systemctl $*" >>"$CALLS"
+case "$*" in
+    "--user is-enabled "*) echo enabled ;;
+    "--user disable "*) exit 1 ;;
+esac
+EOF
+printf '#!/bin/sh\n' >"$work/setup/bin/sni-watcher"
+chmod +x "$work/setup/bin/systemctl" "$work/setup/bin/sni-watcher"
+sed "s|@DATADIR@|$work/setup/data|g" "$root/dist/bin/hypr-de-setup" >"$work/setup/hypr-de-setup"
+env -i PATH="$work/setup/bin:/usr/bin:/bin" HOME="$work/setup" XDG_CONFIG_HOME="$work/setup/config" \
+    CALLS="$work/setup/calls" bash "$work/setup/hypr-de-setup" >"$work/setup/out" 2>&1
+check "$?" 0 "hypr-de-setup runs" "hypr-de-setup failed: $(<"$work/setup/out")"
+grep -qx 'systemctl --user stop wayland-env-guard.timer' "$work/setup/calls"
+check "$?" 0 "hypr-de-setup stops the timer" "hypr-de-setup leaves the timer running"
+if [[ -L "$wants" ]]; then
+    bad "hypr-de-setup leaves the timer's link in timers.target.wants"
+else
+    ok "hypr-de-setup removes the timer's link"
+fi
+posttrans=$(sed -n '/^%posttrans$/,/^%preun$/p' "$root/packaging/hypr-de.spec")
+grep -qx 'systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 || :' <<<"$posttrans"
+check "$?" 0 "the rpm disables the timer for every user after an upgrade" \
+    "the rpm leaves the timer enabled for every user"
 
 echo
 echo "== check-units.sh reads an OnFailure= on a last line with no newline"

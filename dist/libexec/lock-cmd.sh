@@ -28,6 +28,8 @@ respawn_log="$runtime_dir/hypr-de-lock-respawns"
 watch_lock_file="$runtime_dir/hypr-de-lock-watch-$(printf '%s' "${WAYLAND_DISPLAY:-}" | tr -c 'A-Za-z0-9._-' '_').lock"
 crashed_at_entry=0
 started_locker=0
+locker_gone=0
+fallback_lock_state=none
 pgrep_timeout=$PGREP_TIMEOUT
 
 journal_ok() { [ -S "$JOURNAL_SOCKET" ] && command -v systemd-cat >/dev/null 2>&1; }
@@ -384,8 +386,12 @@ fallback_or_fail_closed() {
 serialised() {
     if command -v flock >/dev/null 2>&1 && ( : >> "$fallback_lock_file" ) 2>/dev/null; then
         {
-            flock -w "$FALLBACK_WAIT" 9 || \
+            if flock -w "$FALLBACK_WAIT" 9; then
+                fallback_lock_state=held
+            else
+                fallback_lock_state=busy
                 log "another lock attempt held $fallback_lock_file for ${FALLBACK_WAIT}s; going ahead anyway"
+            fi
             "$@"
         } 9>> "$fallback_lock_file"
     else
@@ -394,12 +400,23 @@ serialised() {
     fi
 }
 
+report_unproven_crash() {
+    log "the session is locked and its lock screen was gone earlier in this run, but pgrep cannot confirm that now; leaving the session locked"
+    timeout 5 notify-send -u critical -a hypr-de "Lock screen may have crashed" \
+        "The session is still locked. If nothing can unlock it, switch to a TTY (Ctrl+Alt+F2) to recover." >/dev/null 2>&1 || true
+}
+
 settled_after_no_answer() {
     [ "$crashed_at_entry" = 2 ] || return 1
     compositor_locked
     case $? in
         0)
             if [ "$started_locker" = 0 ] && locker_alive; then
+                if [ "$lockers" = '?' ] && [ "$locker_gone" = 1 ]; then
+                    [ "${1:-}" != before_fallback ] || return 1
+                    report_unproven_crash
+                    return 0
+                fi
                 log "hyprctl now answers that the session is locked, and pgrep does not show that its locker is gone; leaving the lock alone"
                 return 0
             fi
@@ -446,6 +463,7 @@ claim_respawn() {
 # Returns 0 when a locker holds the lock, 1 after the failsafe, 2 when the compositor is not locked.
 recover_crashed_lock() {
     started_locker=0
+    locker_gone=0
     compositor_locked
     compositor=$?
     if [ "$compositor" -eq 0 ] && locker_alive; then
@@ -461,6 +479,8 @@ recover_crashed_lock() {
         *)
             log "no live locker was found and the compositor gives no answer; recovering as if the lock screen crashed"
             crashed_at_entry=2
+            live_lockers
+            [ -n "$lockers" ] || [ "$fallback_lock_state" != held ] || locker_gone=1
             ;;
     esac
     if restore_off; then
@@ -484,8 +504,12 @@ recover_crashed_lock() {
         fi
         log "the respawned vigil-lock exited $status without taking the lock"
     done
-    log "vigil-lock could not take over the crashed lock screen within $RESPAWN_MAX attempts in ${RESPAWN_WINDOW}s"
-    settled_after_no_answer
+    if [ "$started_locker" = 1 ]; then
+        log "vigil-lock could not take over the crashed lock screen within $RESPAWN_MAX attempts in ${RESPAWN_WINDOW}s"
+    else
+        log "vigil-lock was already respawned $RESPAWN_MAX times in the last ${RESPAWN_WINDOW}s; this run does not respawn it again"
+    fi
+    settled_after_no_answer before_fallback
     settled=$?
     [ "$settled" -eq 1 ] || return "$settled"
     if fallback_lock; then
@@ -588,6 +612,10 @@ deadline_failsafe() {
         elif [ -n "$lockers" ]; then
             return 0
         fi
+    fi
+    if [ "$compositor" -eq 0 ] && [ "$fallback_lock_state" = busy ]; then
+        log "the session is locked and another lock attempt is still recovering it; leaving the failsafe to that attempt"
+        return 0
     fi
     [ "$compositor" -eq 0 ] && crashed_at_entry=1
     [ "$compositor" -eq 2 ] && crashed_at_entry=2
