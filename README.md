@@ -338,8 +338,10 @@ A lock request during the crash or after it does the same. The option is turned
 on only when it was on before the crash (the watcher keeps that in
 `$XDG_RUNTIME_DIR/hypr-de-lock-restore-<display>`) and the new config does not
 set it. Otherwise the failsafe below runs. The wait ends 30 s after the crashed
-Hyprland is gone. After you unlock, the session still runs on the safe mode
-config: log out and in again to get yours back.
+Hyprland is gone, and after 90 s if its process never goes away. A crash while
+vigil-lock is still starting is followed the same way, and the new Hyprland is
+locked. After you unlock, the session still runs on the safe mode config: load
+yours from Hyprland's safe mode dialog, or log out and in again.
 
 If your Hyprland config sets `misc:allow_session_lock_restore = false`, no
 locker can take a crashed lock screen over, so a request on it goes straight
