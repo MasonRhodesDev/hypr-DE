@@ -266,7 +266,8 @@ signature is stale, the failsafe asks the new instance, which must be the
 only running Hyprland on this display and must have its socket. A live locker
 counts only when that instance answers locked. When `hyprctl locked` gives
 no answer and `pgrep` cannot list the lockers even on a second try, no locker
-counts and the failsafe runs. The next request runs it again.
+counts and the failsafe runs. The next request runs it again. A locked
+session that another `lock-cmd.sh` is still recovering is left to that run.
 
 A session counts as locked only when the compositor holds the lock **and** a
 locker of yours is alive on this display. If `hyprctl locked` gives no answer
@@ -276,8 +277,9 @@ that stalls just as you unlock can lock the session again. When the live
 locker is vigil-lock, the request still runs vigil-lock, which joins a lock it
 already holds. When `pgrep` cannot list the lockers either, even on a second
 try with 5 s, a request recovers the same way, so a stalled machine never
-leaves a lock request undone. The cost is that a lock held by a locker that
-vigil-lock cannot take over then reaches the failsafe. Two requests at once are safe:
+leaves a lock request undone. The cost is that the failsafe then ends a
+session whose lock vigil-lock cannot take over, or whose lock it does not
+confirm in time, even when Hyprland calls it locked afterwards. Two requests at once are safe:
 vigil-lock joins a lock that is already starting, and only one `lock-cmd.sh`
 at a time may fall back (a lock file in `$XDG_RUNTIME_DIR`), so a second run
 finds the first one's locker and stops there instead of reaching the failsafe.
@@ -316,7 +318,10 @@ left alive, because Hyprland also hands a healthy lock to a newcomer. One run at
 a time respawns, under the same lock file as the fallbacks. Respawns are counted
 in `$XDG_RUNTIME_DIR/hypr-de-lock-respawns`: after 3 in 30 s the fallbacks run,
 then the failsafe, so a locker that keeps crashing ends the session rather than
-loop. Each step is logged as `hypr-de-lock`.
+loop. Each step is logged as `hypr-de-lock`. When `pgrep` showed that the
+locker was gone and then stops answering, the fallbacks still run. If none can,
+the session stays locked and a critical notification says "Lock screen may have
+crashed", because ending it takes a `pgrep` that lists no locker.
 
 If your Hyprland config sets `misc:allow_session_lock_restore = false`, no
 locker can take a crashed lock screen over, so a request on it goes straight
@@ -370,7 +375,9 @@ video nobody remembers would otherwise keep a locked screen lit all night with
 no visible cause. While the session is unlocked, an inhibitor stops the idle
 lock. Locking on purpose, and locking before sleep, turns the toggle off, so
 the session locks on idle again after you unlock it. If that fails, the
-journal says why.
+journal says why. One case is silent: a `logind-idle-control` daemon that is
+stopped at that moment has nothing to release, but when it starts again it takes
+the toggle back, and the session does not lock on idle until you turn it off.
 
 Because it is input-driven, waking a locked screen never re-blanks it under
 your hands — with hyprstate ≥ 2.5.0, which no longer blanks at all (older
