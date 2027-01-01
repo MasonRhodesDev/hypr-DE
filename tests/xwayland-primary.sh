@@ -78,14 +78,16 @@ check "$rc $primary $claims" "0 yes 1" "the monitor is primary and the log says 
 echo "== a DISPLAY left over from another session is not used"
 set_primary DISPLAY=:0
 check "$rc $primary" "0 yes" "the monitor is primary on the right server"
-check "$(grep -c '^:0 ' "$work/xrandr-calls")" 0 "the other server is never asked"
+asked=$(grep -c '^:0 ' "$work/xrandr-calls")
+check "$asked" 0 "the other server is never asked"
 
 echo "== success is claimed only when X confirms it"
 touch "$work/ignores-primary"
 set_primary
 rm "$work/ignores-primary"
 check "$rc $primary $claims" "1 no 0" "a primary that did not take is a failure"
-check "$(grep -c 'Could not set DP-1' "$work/out")" 1 "and the log names the monitor"
+named=$(grep -c 'Could not set DP-1' "$work/out")
+check "$named" 1 "and the log names the monitor"
 
 echo "== an X server that is still starting is waited for"
 session :7 1 sig
@@ -112,7 +114,9 @@ chmod +x "$work/bin"/* "$work/libexec"/*
 touch "$work/run/hypr/sig/.socket2.sock"
 env -i PATH="$work/bin:/usr/bin:/bin" WORK="$work" XDG_RUNTIME_DIR="$work/run" HYPRLAND_INSTANCE_SIGNATURE=sig \
     "$work/libexec/hyprland-configreload-listener.sh" >"$work/listener.out" 2>&1
-check "$(grep -c run "$work/primary-runs")" 2 "one run at start and one for the monitor"
-check "$(cat "$work/blank-runs")" HDMI-A-1 "the blank guard runs once, with the monitor's name"
+runs=$(grep -c run "$work/primary-runs")
+check "$runs" 2 "one run at start and one for the monitor"
+blanked=$(cat "$work/blank-runs")
+check "$blanked" HDMI-A-1 "the blank guard runs once, with the monitor's name"
 
 exit "$fail"
