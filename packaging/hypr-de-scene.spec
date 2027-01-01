@@ -1,5 +1,5 @@
 Name:           hypr-de-scene
-Version:        0.2.41
+Version:        0.2.42
 Release:        1%{?dist}
 Summary:        Hyprland plugin that keeps the boot scene on screen from a session's first frame
 
@@ -66,6 +66,9 @@ export HYPR_DE_ALLOW_UNSEALED=1
 %{_prefix}/lib/systemd/user/waybar.service.d/hypr-de-scene.conf
 
 %changelog
+* Fri Jan 01 2027 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.42-1
+- Same version as hypr-de. The plugin has not changed.
+
 * Wed Dec 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.41-1
 - Same version as hypr-de. The plugin has not changed.
 
