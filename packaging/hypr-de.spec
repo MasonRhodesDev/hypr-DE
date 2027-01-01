@@ -1,5 +1,5 @@
 Name:           hypr-de
-Version:        0.2.41
+Version:        0.2.42
 Release:        1%{?dist}
 Summary:        Alpha Hyprland config set (not ready)
 
@@ -219,6 +219,26 @@ systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 |
 %{_prefix}/lib/environment.d/70-hypr-de-gaming.conf
 
 %changelog
+* Fri Jan 01 2027 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.42-1
+- Games on Xwayland open on the configured primary monitor. Before, the
+  primary was never set, although the log said so. It is set again when
+  that monitor comes back. After a crash of Xwayland it stays unset until a
+  monitor is added or the session restarts. xrandr is a new dependency.
+- The primary monitor script and the blank guard run once for an added
+  monitor, not twice. The script no longer runs when one is removed.
+- When Hyprland crashes while the session is locked, the lock screen comes
+  back by itself. Before, it needed a TTY, and a later lock request could end
+  the session. This works only when misc:allow_session_lock_restore was on
+  before the crash, as it is by default. After the unlock the session runs
+  Hyprland's safe mode config until the next login.
+- A locked session is no longer ended while another run still recovers its
+  lock screen, or when the crash of the lock screen is not proven. In the
+  second case a notification says so. In rare cases a lock screen that did
+  crash stays up this way and needs a TTY to recover.
+- A lock helper that hangs no longer blocks the next lock recovery.
+- The Wayland guard waits up to 10 seconds for a starting Hyprland before it
+  changes the session environment.
+
 * Wed Dec 30 2026 Mason Rhodes <mrhodesdev@gmail.com> - 0.2.41-1
 - The package builds for Fedora again. The COPR build of 0.2.40 stopped in
   the test runner, so Fedora goes from 0.2.39 to this version. All changes
