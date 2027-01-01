@@ -55,10 +55,10 @@ keep_live_session() {
 }
 
 hyprland_starting() {
-    local dir pid changed
+    local dir pid="" changed
     for dir in "$RUN"/hypr/*/; do
         if [[ -e "$dir/hyprland.lock" ]]; then
-            read -r pid <"$dir/hyprland.lock"
+            read -r pid 2>/dev/null <"$dir/hyprland.lock"
             [[ "$pid" =~ ^[0-9]+$ && -d "/proc/$pid" ]] && return 0
         else
             changed=$(stat -c %Y "$dir" 2>/dev/null) || continue
