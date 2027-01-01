@@ -65,10 +65,10 @@ arch = ["grim", "slurp", "swappy", "hyprpicker", "wl-clipboard", "gpu-screen-rec
 nix = ["grim", "slurp", "swappy", "hyprpicker", "wl-clipboard", "gpu-screen-recorder"]
 
 [script-runtime]
-reason = "socat (configreload-listener), playerctl (media-osd, waybar media), brightnessctl (brightness-osd), jq (swaync focus-sender, snip, cheatsheet, updates JSON), libnotify (OSD + help fallback), python3+dbus+gobject (waybar-mediaplayer, hypr-de-theme, hypr-de-help)"
-fedora = ["socat", "playerctl", "brightnessctl", "jq", "/usr/bin/notify-send", "python3", "python3-dbus", "python3-gobject"]
-arch = ["socat", "playerctl", "brightnessctl", "jq", "libnotify", "python", "python-dbus", "python-gobject"]
-nix = ["socat", "playerctl", "brightnessctl", "jq", "libnotify", "psmisc"]
+reason = "socat (configreload-listener), xrandr (set-xwayland-primary.sh), playerctl (media-osd, waybar media), brightnessctl (brightness-osd), jq (swaync focus-sender, snip, cheatsheet, updates JSON), libnotify (OSD + help fallback), python3+dbus+gobject (waybar-mediaplayer, hypr-de-theme, hypr-de-help)"
+fedora = ["socat", "/usr/bin/xrandr", "playerctl", "brightnessctl", "jq", "/usr/bin/notify-send", "python3", "python3-dbus", "python3-gobject"]
+arch = ["socat", "xorg-xrandr", "playerctl", "brightnessctl", "jq", "libnotify", "python", "python-dbus", "python-gobject"]
+nix = ["socat", "xrandr", "playerctl", "brightnessctl", "jq", "libnotify", "psmisc"]
 
 [audio]
 reason = "PipeWire server + WirePlumber session + Pulse/ALSA compat; wpctl binds + volume-osd; waybar pulseaudio module; pavucontrol (app mixer); hyprpwcenter (patchbay, SHIFT+XF86AudioPlay); playerctl is MPRIS not routing"

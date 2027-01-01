@@ -25,7 +25,7 @@ _depends_main=(
   ttf-jetbrains-mono-nerd ttf-nerd-fonts-symbols udiskie util-linux uwsm 'vigil>=0.3.0' waybar
   'waybar-workspace-buttons>=1.1.2'
   wireplumber wl-clipboard xdg-desktop-portal xdg-desktop-portal-gtk
-  xdg-desktop-portal-hyprland
+  xdg-desktop-portal-hyprland xorg-xrandr
 )
 _depends_gaming=(python)
 

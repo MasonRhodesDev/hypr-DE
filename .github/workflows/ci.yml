@@ -82,6 +82,8 @@ jobs:
         run: ./tests/wallpaper-sync.sh
       - name: Blank-guard on monitor re-add
         run: ./tests/blank-guard.sh
+      - name: The X primary monitor is set on the session's own X server, and only claimed when it took
+        run: ./tests/xwayland-primary.sh
       - name: PAM rewrite safety
         run: ./tests/pam-rewrite.sh
       - name: Power menu exits through desktop-boot-exit

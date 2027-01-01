@@ -195,8 +195,6 @@ shell	dist/libexec/hypridle-launch	SC2312	31b7d9198cfe589c	2	marker_line=$(grep 
 shell	dist/libexec/hypridle-launch	SC2312	36e1606615b14fd6	1	log "host timeouts from $OVERRIDE: $(printf '%s' "$accepted" | tr '\n' ' ')"
 shell	dist/libexec/hypridle-launch	SC2312	3c4ff1e256c202e6	1	head -n "$1" "$POLICY" | sed -n 's/^\$\([A-Za-z_][A-Za-z0-9_]*\)[[:space:]]*=.*/\1/p'
 shell	dist/libexec/hypridle-launch	SC2312	96257dbdcf13c689	1	log "$OVERRIDE:$n: no such knob \$$name (the policy declares: $(printf '%s' "$known" | tr '\n' ' ')); dropped"
-shell	dist/libexec/hyprland-configreload-listener.sh	SC2249	58133a84f07a752f	1	case "$line" in monitoraddedv2*) name=$(printf '%s' "${line#*>>}" | cut -d, -f2);; esac
-shell	dist/libexec/hyprland-configreload-listener.sh	SC2249	db63ec40a3979e27	1	case "$line" in "configreloaded>>") echo "$(date '+%Y-%m-%d %H:%M:%S') - Config reloaded, restarting waybar..." (sleep 1 && systemctl --user restart waybar) & ;; monitoradded\>\>*|monitoraddedv2\>\>*) echo "$(date '+%Y-%m-%d %H:%M:%S') - Monitor change: $line" if [[ -x "$XWAYLAND_PRIMARY_SCRIPT" ]]; then (sleep 1 && "$XWAYLAND_PRIMARY_SCRIPT") & fi name="${line#*>>}"; name="${name%%,*}" case "$line" in monitoraddedv2*) name=$(printf '%s' "${line#*>>}" | cut -d, -f2);; esac (sleep 2 && "@LIBEXECDIR@/blank-guard.sh" "$name") & check_bar ;; monitorremoved\>\>*) echo "$(date '+%Y-%m-%d %H:%M:%S') - Monitor change: $line" if [[ -x "$XWAYLAND_PRIMARY_SCRIPT" ]]; then (sleep 1 && "$XWAYLAND_PRIMARY_SCRIPT") & fi check_bar ;; esac
 shell	dist/libexec/hyprland-configreload-listener.sh	SC2312	794698f70307b7ad	2	echo "$(date '+%Y-%m-%d %H:%M:%S') - Monitor change: $line"
 shell	dist/libexec/hyprland-configreload-listener.sh	SC2312	a8843d2477fe920d	1	echo "$(date '+%Y-%m-%d %H:%M:%S') - Config reloaded, restarting waybar..."
 shell	dist/libexec/lock-cmd.sh	SC2015	2c0ef8e5a8ff88e7	2	[ "$#" -gt 0 ] && command -v "$1" >/dev/null 2>&1 || continue
@@ -235,9 +233,9 @@ shell	dist/libexec/screen-recorder/modules/base.sh	SC2292	3ceea96834d614d9	1	if 
 shell	dist/libexec/screen-recorder/waybar-module.sh	SC1091	c1cb89b93fa64e3d	1	source "$SCRIPT_DIR/modules/base.sh"
 shell	dist/libexec/session-locked.sh	SC2312	5599dd2465d7b752	1	[ "$(timeout 2 hyprctl locked 2>/dev/null)" = true ] || exit 1
 shell	dist/libexec/set-xwayland-primary.sh	SC2312	218a8f369b00ec38	1	MODEL=$(head -n1 "$CONFIG" | tr -d '[:space:]')
+shell	dist/libexec/set-xwayland-primary.sh	SC2312	2211ec9c26fbc7fd	1	OUTPUT=$(hyprctl monitors -j | jq -r --arg m "$MODEL" 'first(.[] | select(.model | contains($m)) | .name)')
 shell	dist/libexec/set-xwayland-primary.sh	SC2312	3b6664261a5c39b6	1	echo "$(date): XWayland-primary monitor (model ~ $MODEL) not connected"
 shell	dist/libexec/set-xwayland-primary.sh	SC2312	651cb654391d7ed0	1	echo "$(date): Set $OUTPUT as XWayland primary"
-shell	dist/libexec/set-xwayland-primary.sh	SC2312	e66b9faf62fd68f9	1	OUTPUT=$(hyprctl monitors -j | jq -r --arg m "$MODEL" '.[] | select(.model | contains($m)) | .name')
 shell	dist/libexec/share-picker-cached	SC2292	1025ac5e07d1ad44	2	if [ "$ec" -eq 0 ] && [ -n "$sel" ]; then
 shell	dist/libexec/share-picker-cached	SC2292	34148e785b2e27ea	1	if [ -f "$CACHE" ]; then
 shell	dist/libexec/share-picker-cached	SC2292	39c116caa82d8686	1	[ -n "$then" ] || return 1
@@ -1254,3 +1252,4 @@ shell	tests/wallpaper-sync.sh	SC2312	f0e8e4c51c65ade2	2	[ "$(lockconf)" = "\$WAL
 shell	tests/wallpaper-sync.sh	SC2312	fe4ae4960efe1c9c	2	[ "$(restarts)" = 2 ] && ok "no restart once it shows" || bad "restarts: $(restarts)"
 shell	tests/wallpaper-sync.sh	SC2329	4e87f87eed8f665c	1	cleanup() { [ -f "$work/swaybg.pid" ] && kill "$(cat "$work/swaybg.pid")" 2>/dev/null; rm -rf "$work"; }
 shell	tests/waybar-cffi-path.sh	SC2292	c825131a023e12e6	3	[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
+shell	tests/xwayland-primary.sh	SC2292	c825131a023e12e6	3	[ -e /run/tripwire/hits ] || { [ "${HYPR_DE_SEALED-}" = build-root ] && [ ! -e /run/systemd/private ]; } || exec "$(dirname -- "$0")/run" "$0"
