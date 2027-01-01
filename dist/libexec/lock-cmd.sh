@@ -22,6 +22,7 @@ PGREP_TIMEOUT=2
 PGREP_RETRY_TIMEOUT=5
 RELAUNCH_WAIT=30
 CRASHED_EXIT_WAIT=60
+FOLLOWED_CRASHES_MAX=3
 
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 fail_marker="$runtime_dir/hypr-de-lock-failed"
@@ -31,6 +32,8 @@ display_key=$(printf '%s' "${WAYLAND_DISPLAY:-}" | tr -c 'A-Za-z0-9._-' '_')
 watch_lock_file="$runtime_dir/hypr-de-lock-watch-$display_key.lock"
 restore_allowed_file="$runtime_dir/hypr-de-lock-restore-$display_key"
 not_relaunched=
+followed_crashes=0
+crash_limit_reached=0
 crashed_at_entry=0
 started_locker=0
 locker_gone=0
@@ -111,6 +114,12 @@ relaunched_instance() {
 
 follow_relaunched_hyprland() {
     [ "$not_relaunched" != "$HYPRLAND_INSTANCE_SIGNATURE" ] || return 1
+    if [ "$followed_crashes" -ge "$FOLLOWED_CRASHES_MAX" ]; then
+        [ "$crash_limit_reached" = 1 ] || log "Hyprland crashed again after this run followed $followed_crashes crashes; not following it any further"
+        crash_limit_reached=1
+        crashed_at_entry=2
+        return 1
+    fi
     at_now=$(now)
     give_up_at=$((at_now + RELAUNCH_WAIT))
     exit_by=$((at_now + CRASHED_EXIT_WAIT))
@@ -132,6 +141,7 @@ follow_relaunched_hyprland() {
     done
     log "Hyprland runs again on $WAYLAND_DISPLAY as instance $relaunched; asking it instead"
     HYPRLAND_INSTANCE_SIGNATURE=$relaunched
+    followed_crashes=$((followed_crashes + 1))
 }
 
 # Returns 0 when the compositor answers locked, 1 when it answers unlocked or is gone, and 2 when a
@@ -151,6 +161,7 @@ compositor_locked() {
                 asks=$COMPOSITOR_TRIES
                 continue
             fi
+            [ "$crash_limit_reached" = 0 ] || return 2
             log "Hyprland instance $HYPRLAND_INSTANCE_SIGNATURE is gone, so there is no lock to hold"
             return 1
         fi
@@ -622,6 +633,7 @@ recover_crashed_lock() {
             recover_crashed_lock
             return
         fi
+        [ "$crash_limit_reached" = 0 ] || break
         if restore_forbidden; then
             give_up_without_restore
             return
@@ -700,6 +712,7 @@ watch_lockers() {
         fi
         locker_alive && continue
         crashed_at_entry=0
+        followed_crashes=0
         serialised recover_crashed_lock
         [ "$?" -eq 0 ] || exit 0
     done
