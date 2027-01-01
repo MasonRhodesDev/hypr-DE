@@ -2,6 +2,9 @@
 if [ -n "${LOCK_POLICY_HYPRCTL_LIVE:-}" ] && [ "${HYPRLAND_INSTANCE_SIGNATURE:-}" = "${LOCK_POLICY_HYPRCTL_LIVE:-}" ]; then
     LOCK_POLICY_HYPRCTL_GONE=
 fi
+if [ -n "${LOCK_POLICY_CRASH_LOG:-}" ] && ! grep -qxF "${HYPRLAND_INSTANCE_SIGNATURE:-}" "$LOCK_POLICY_CRASH_LOG"; then
+    LOCK_POLICY_HYPRCTL_GONE=
+fi
 if [ "${1:-}" = locked ] && [ -n "${LOCK_POLICY_HYPRCTL_STALLS:-}" ] && [ -s "${LOCK_POLICY_HYPRCTL_STALLS:-}" ]; then
     turn=$(sed -n 1p "${LOCK_POLICY_HYPRCTL_STALLS:-}")
     sed -i 1d "${LOCK_POLICY_HYPRCTL_STALLS:-}"
@@ -19,6 +22,10 @@ if [ "${1:-}" = eval ]; then
     printf 'hyprctl:%s\n' "$*" >> "$LOCK_POLICY_LOG"
     [ "${2:-}" != 'hl.config({ misc = { allow_session_lock_restore = true } })' ] || rm -f "${LOCK_POLICY_RESTORE_UNSET:-}"
     exit 0
+fi
+if [ "${1:-}" = getoption ] && [ -s "${LOCK_POLICY_SETTING_STALLS:-}" ]; then
+    sed -i 1d "$LOCK_POLICY_SETTING_STALLS"
+    exit 1
 fi
 if [ "$*" = 'getoption misc:allow_session_lock_restore' ] && [ -e "${LOCK_POLICY_RESTORE_UNSET:-}" ]; then
     printf 'bool: false\nset: false\n'

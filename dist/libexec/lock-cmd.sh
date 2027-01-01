@@ -21,6 +21,8 @@ COMPOSITOR_TRIES=3
 PGREP_TIMEOUT=2
 PGREP_RETRY_TIMEOUT=5
 RELAUNCH_WAIT=30
+CRASHED_EXIT_WAIT=60
+FOLLOWED_CRASHES_MAX=3
 
 runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 fail_marker="$runtime_dir/hypr-de-lock-failed"
@@ -30,6 +32,8 @@ display_key=$(printf '%s' "${WAYLAND_DISPLAY:-}" | tr -c 'A-Za-z0-9._-' '_')
 watch_lock_file="$runtime_dir/hypr-de-lock-watch-$display_key.lock"
 restore_allowed_file="$runtime_dir/hypr-de-lock-restore-$display_key"
 not_relaunched=
+followed_crashes=0
+crash_limit_reached=0
 crashed_at_entry=0
 started_locker=0
 locker_gone=0
@@ -110,18 +114,34 @@ relaunched_instance() {
 
 follow_relaunched_hyprland() {
     [ "$not_relaunched" != "$HYPRLAND_INSTANCE_SIGNATURE" ] || return 1
-    give_up_at=$(( $(now) + RELAUNCH_WAIT ))
+    if [ "$followed_crashes" -ge "$FOLLOWED_CRASHES_MAX" ]; then
+        [ "$crash_limit_reached" = 1 ] || log "Hyprland crashed again after this run followed $followed_crashes crashes; not following it any further"
+        crash_limit_reached=1
+        crashed_at_entry=2
+        return 1
+    fi
+    at_now=$(now)
+    give_up_at=$((at_now + RELAUNCH_WAIT))
+    exit_by=$((at_now + CRASHED_EXIT_WAIT))
+    wait_logged=0
     until relaunched_instance; do
         at_now=$(now)
         if ! compositor_crashed "$HYPRLAND_INSTANCE_SIGNATURE" || [ "$at_now" -ge "$give_up_at" ]; then
             not_relaunched=$HYPRLAND_INSTANCE_SIGNATURE
             return 1
         fi
-        [ ! -d "/proc/$crashed_pid" ] || give_up_at=$((at_now + RELAUNCH_WAIT))
+        if [ "$wait_logged" = 0 ]; then
+            log "Hyprland instance $HYPRLAND_INSTANCE_SIGNATURE crashed; waiting for it to come back"
+            wait_logged=1
+        fi
+        if [ -d "/proc/$crashed_pid" ] && [ "$at_now" -lt "$exit_by" ]; then
+            give_up_at=$((at_now + RELAUNCH_WAIT))
+        fi
         sleep 0.2
     done
     log "Hyprland runs again on $WAYLAND_DISPLAY as instance $relaunched; asking it instead"
     HYPRLAND_INSTANCE_SIGNATURE=$relaunched
+    followed_crashes=$((followed_crashes + 1))
 }
 
 # Returns 0 when the compositor answers locked, 1 when it answers unlocked or is gone, and 2 when a
@@ -141,6 +161,7 @@ compositor_locked() {
                 asks=$COMPOSITOR_TRIES
                 continue
             fi
+            [ "$crash_limit_reached" = 0 ] || return 2
             log "Hyprland instance $HYPRLAND_INSTANCE_SIGNATURE is gone, so there is no lock to hold"
             return 1
         fi
@@ -488,37 +509,60 @@ settled_after_no_answer() {
     esac
 }
 
-restore_off() {
-    case $(timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | sed -n 1p) in
-        'int: 0'|'bool: false'|'bool: 0') return 0 ;;
-    esac
-    return 1
-}
-
-restore_on() {
-    timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | grep -qE '^(int: 1|bool: (true|1))$'
-}
-
-restore_unset() {
-    timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | grep -qx 'set: false'
+ask_restore_setting() {
+    restore_asks=$1
+    while :; do
+        restore_answer=$(timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null)
+        case $restore_answer in
+            'int: 1'*|'bool: true'*|'bool: 1'*) restore_setting=on; return 0 ;;
+            'int: 0'*|'bool: false'*|'bool: 0'*)
+                restore_setting=off
+                case $restore_answer in *'set: false'*) restore_setting=defaulted ;; *) ;; esac
+                return 0
+                ;;
+            *) ;;
+        esac
+        restore_asks=$((restore_asks - 1))
+        [ "$restore_asks" -gt 0 ] || return 1
+        sleep 1
+    done
 }
 
 record_restore_setting() {
-    if restore_on; then
+    ask_restore_setting 1 || return 1
+    if [ "$restore_setting" = on ]; then
         ( printf '%s\n' "${HYPRLAND_INSTANCE_SIGNATURE:-}" > "$restore_allowed_file" ) 2>/dev/null \
             || log "cannot write $restore_allowed_file; if Hyprland crashes, no locker can take over the lock"
-    elif restore_off; then
+    else
         rm -f "$restore_allowed_file" 2>/dev/null
     fi
+    return 0
 }
 
-restore_as_before_crash() {
+restored_before_crash() {
     allowed_instance=$(sed -n 1p "$restore_allowed_file" 2>/dev/null)
     [ -n "$allowed_instance" ] || return 1
-    compositor_crashed "$allowed_instance" || return 1
+    compositor_crashed "$allowed_instance"
+}
+
+restore_forbidden() {
+    restore_tries=1
+    [ "$compositor" -ne 0 ] || restore_tries=$COMPOSITOR_TRIES
+    ask_restore_setting "$restore_tries" || return 1
+    [ "$restore_setting" != on ] || return 1
+    [ "$restore_setting" = defaulted ] && restored_before_crash || return 0
     log "Hyprland crashed and came back without the config that lets a new locker take over; turning misc:allow_session_lock_restore on again"
     timeout 2 hyprctl eval 'hl.config({ misc = { allow_session_lock_restore = true } })' >/dev/null 2>&1
-    restore_on
+    return 1
+}
+
+give_up_without_restore() {
+    settled_after_no_answer
+    settled=$?
+    [ "$settled" -eq 1 ] || return "$settled"
+    log "misc:allow_session_lock_restore is off in the Hyprland config, so no locker can take over the crashed lock screen"
+    fail_closed
+    return 1
 }
 
 # Counts every respawn, failed or not, across runs, so a locker that keeps crashing reaches the
@@ -561,7 +605,7 @@ recover_crashed_lock() {
             log "the compositor is locked but no locker is alive: the lock screen crashed"
             crashed_at_entry=1
             ;;
-        1) return 2 ;;
+        1) crashed_at_entry=0; return 2 ;;
         *)
             log "no live locker was found and the compositor gives no answer; recovering as if the lock screen crashed"
             crashed_at_entry=2
@@ -569,13 +613,9 @@ recover_crashed_lock() {
             [ -n "$lockers" ] || [ "$fallback_lock_state" != held ] || locker_gone=1
             ;;
     esac
-    if restore_off && ! { restore_unset && restore_as_before_crash; }; then
-        settled_after_no_answer
-        settled=$?
-        [ "$settled" -eq 1 ] || return "$settled"
-        log "misc:allow_session_lock_restore is off in the Hyprland config, so no locker can take over the crashed lock screen"
-        fail_closed
-        return 1
+    if restore_forbidden; then
+        give_up_without_restore
+        return
     fi
     deadline=$(( $(now) + RESPAWN_WINDOW ))
     while claim_respawn; do
@@ -591,6 +631,11 @@ recover_crashed_lock() {
         log "the respawned vigil-lock exited $status without taking the lock"
         if compositor_gone && follow_relaunched_hyprland; then
             recover_crashed_lock
+            return
+        fi
+        [ "$crash_limit_reached" = 0 ] || break
+        if restore_forbidden; then
+            give_up_without_restore
             return
         fi
     done
@@ -657,13 +702,17 @@ watch_lockers() {
         if [ "$lockers" = '?' ]; then
             sleep "$WATCH_INTERVAL"
         else
-            record_restore_setting
+            restore_recorded=0
             for pid in $lockers; do
-                while [ -d "/proc/$pid" ] && ! zombie "$pid"; do sleep "$WATCH_INTERVAL"; done
+                while [ -d "/proc/$pid" ] && ! zombie "$pid"; do
+                    if [ "$restore_recorded" = 0 ] && record_restore_setting; then restore_recorded=1; fi
+                    sleep "$WATCH_INTERVAL"
+                done
             done
         fi
         locker_alive && continue
         crashed_at_entry=0
+        followed_crashes=0
         serialised recover_crashed_lock
         [ "$?" -eq 0 ] || exit 0
     done
@@ -701,6 +750,14 @@ lock_or_fail_closed() {
     if [ "$status" -eq 0 ] || locked_within; then
         rm -f "$fail_marker" 2>/dev/null || true
         return 0
+    fi
+    if compositor_gone && follow_relaunched_hyprland; then
+        log "Hyprland crashed while vigil-lock was starting; locking the instance that came back"
+        serialised recover_crashed_lock
+        status=$?
+        [ "$status" -eq 2 ] || return "$status"
+        lock_or_fail_closed "$@"
+        return
     fi
     log "vigil-lock failed (exit $status) and the session is not locked"
     serialised fallback_or_fail_closed || return 1
@@ -755,6 +812,7 @@ if [ "$compositor" -ne 1 ]; then
     status=$?
 fi
 if [ "$status" -eq 2 ]; then
+    record_restore_setting
     lock_or_fail_closed "$@"
     status=$?
     [ "$status" -eq 3 ] && [ "$mode" = --idle ] && exit 0

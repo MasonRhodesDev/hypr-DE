@@ -149,9 +149,14 @@ type_line() {
     sudo modprobe uinput
     sudo python3 -I - "$1" <<'PY'
 import fcntl, os, struct, sys, time
-rows = {16: "qwertyuiop", 30: "asdfghjkl", 44: "zxcvbnm", 2: "1234567890"}
-codes = {char: first + offset for first, row in rows.items() for offset, char in enumerate(row)}
-strokes = [codes[char] for char in sys.argv[1]] + [28]
+SHIFT, ENTER = 42, 28
+plain = {2: "1234567890-=", 16: "qwertyuiop[]", 30: "asdfghjkl;'`", 43: "\\zxcvbnm,./", 57: " "}
+shifted = {2: "!@#$%^&*()_+", 16: "QWERTYUIOP{}", 30: 'ASDFGHJKL:"~', 43: "|ZXCVBNM<>?"}
+keys = {
+    char: (first + offset, rows is shifted)
+    for rows in (plain, shifted) for first, row in rows.items() for offset, char in enumerate(row)
+}
+strokes = [keys[char] for char in sys.argv[1]] + [(ENTER, False)]
 fd = os.open("/dev/uinput", os.O_WRONLY)
 fcntl.ioctl(fd, 0x40045564, 1)
 for code in range(1, 120):
@@ -159,8 +164,10 @@ for code in range(1, 120):
 os.write(fd, struct.pack("80sHHHHi1024x", b"crash-check keyboard", 3, 1, 1, 1, 0))
 fcntl.ioctl(fd, 0x5501)
 time.sleep(1.5)
-for code in strokes:
-    for event in ((1, code, 1), (0, 0, 0), (1, code, 0), (0, 0, 0)):
+for code, shift in strokes:
+    press = [(1, SHIFT, 1), (0, 0, 0)] if shift else []
+    release = [(1, SHIFT, 0), (0, 0, 0)] if shift else []
+    for event in (*press, (1, code, 1), (0, 0, 0), (1, code, 0), (0, 0, 0), *release):
         os.write(fd, struct.pack("llHHi", 0, 0, *event))
     time.sleep(0.05)
 time.sleep(0.5)

@@ -206,7 +206,6 @@ shell	dist/libexec/lock-cmd.sh	SC2249	0f77fdbabc19dd50	1	case "$key" in ''|\#*) 
 shell	dist/libexec/lock-cmd.sh	SC2249	1e51eadc577cce3b	1	case $hypr_pid in ''|*[!0-9]*) return 0 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	3d1c6bf3bcef6916	1	case $(timeout 2 hyprctl locked 2>/dev/null) in true) return 0 ;; false) return 1 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	59cc72b1e869ea00	1	case $(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$1/status" 2>/dev/null) in Z|X) return 0 ;; esac
-shell	dist/libexec/lock-cmd.sh	SC2249	af373a1370528612	1	case $(timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | sed -n 1p) in 'int: 0'|'bool: false'|'bool: 0') return 0 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	d36f305d05e1b71a	1	case $at in ''|*[!0-9]*) continue ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	ec1bec66a8ba08e6	1	failsafe) case "$value" in terminate|warn|none) FAILSAFE=$value ;; esac ;;
 shell	dist/libexec/lock-cmd.sh	SC2312	0efacddb64754f21	2	pids=$(timeout "$pgrep_timeout" pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)

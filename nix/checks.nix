@@ -192,7 +192,7 @@ in
         lock_cmd=${hypr-de}/libexec/hypr-de/lock-cmd.sh
         {
           grep -E "^(LOCKERS|FALLBACKS)=" $lock_cmd
-          sed -n '/^\(locker_names\|only_vigil_lock\|relaunched_instance\)() {/,/^}/p' $lock_cmd
+          sed -n '/^\(locker_names\|only_vigil_lock\|hyprland_dead\|relaunched_instance\)() {/,/^}/p' $lock_cmd
         } >functions.sh
         . ./functions.sh
 
