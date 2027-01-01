@@ -1607,6 +1607,8 @@ printf '%s' "$out" | grep -q 'restarted 1' || {
 run_restarter FIXTURE_LOCKED=true >/dev/null || true
 grep -q 'systemctl try-restart' "$RESTART_OUT" && {
     echo "a locked session was restarted; that can kill the locker" >&2; exit 1; }
+grep -q 'systemctl --user stop .*wayland-env-guard.timer' "$RESTART_OUT" || {
+    echo "an upgrade left the retired wayland-env-guard.timer running" >&2; exit 1; }
 
 run_restarter FIXTURE_LOCKED=false FIXTURE_HYPRCTL_BROKEN=1 >/dev/null || true
 grep -q 'systemctl try-restart' "$RESTART_OUT" && {

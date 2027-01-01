@@ -60,7 +60,6 @@ files=(
     /usr/share/man/man7/hypr-de.7.gz
     /usr/share/man/man7/workspace-zones.7.gz
     /usr/share/man/man1/hypr-de-help.1.gz
-    "$LIBDIR/waybar/workspace_buttons.so"
     /etc/xdg/hypr/hyprland.lua
     /usr/share/hypr-de/waybar/config.jsonc
     /usr/share/vigil/slint-kit/ui/theme.slint
@@ -73,6 +72,15 @@ do
         bad "missing $f"
     fi
 done
+
+echo "== waybar module"
+waybar_config=/usr/share/hypr-de/waybar/config.jsonc
+waybar_module=$(sed -n 's/^[[:space:]]*"module_path":[[:space:]]*"\([^"]*\)".*/\1/p' "$waybar_config" || true)
+if [[ -f "$waybar_module" ]]; then
+    ok "waybar loads $waybar_module, which is installed"
+else
+    bad "$waybar_config loads ${waybar_module:-no module}, which is not installed"
+fi
 
 echo "== lmtt styles"
 lmtt_files=(
@@ -256,7 +264,7 @@ else
 fi
 
 echo "== workspace button click dispatch"
-wsb_so="$LIBDIR/waybar/workspace_buttons.so"
+wsb_so=$waybar_module
 if ! command -v strings >/dev/null; then
     ok "skipped dispatcher check (no strings/binutils in guest)"
 elif grep -aq 'hl.dsp.focus' "$wsb_so" 2>/dev/null; then

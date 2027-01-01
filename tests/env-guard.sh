@@ -250,6 +250,38 @@ else
 fi
 
 echo
+echo "== an upgrade retires the timer that earlier versions enabled"
+mkdir -p "$work/setup/bin" "$work/setup/data/hypr" "$work/setup/config/systemd/user/timers.target.wants"
+wants="$work/setup/config/systemd/user/timers.target.wants/wayland-env-guard.timer"
+ln -s /usr/lib/systemd/user/wayland-env-guard.timer "$wants"
+: >"$work/setup/data/hypr/xdph.conf"
+cat >"$work/setup/bin/systemctl" <<'EOF'
+#!/bin/sh
+echo "systemctl $*" >>"$CALLS"
+case "$*" in
+    "--user is-enabled "*) echo enabled ;;
+    "--user disable "*) exit 1 ;;
+esac
+EOF
+printf '#!/bin/sh\n' >"$work/setup/bin/sni-watcher"
+chmod +x "$work/setup/bin/systemctl" "$work/setup/bin/sni-watcher"
+sed "s|@DATADIR@|$work/setup/data|g" "$root/dist/bin/hypr-de-setup" >"$work/setup/hypr-de-setup"
+env -i PATH="$work/setup/bin:/usr/bin:/bin" HOME="$work/setup" XDG_CONFIG_HOME="$work/setup/config" \
+    CALLS="$work/setup/calls" bash "$work/setup/hypr-de-setup" >"$work/setup/out" 2>&1
+check "$?" 0 "hypr-de-setup runs" "hypr-de-setup failed: $(<"$work/setup/out")"
+grep -qx 'systemctl --user stop wayland-env-guard.timer' "$work/setup/calls"
+check "$?" 0 "hypr-de-setup stops the timer" "hypr-de-setup leaves the timer running"
+if [[ -L "$wants" ]]; then
+    bad "hypr-de-setup leaves the timer's link in timers.target.wants"
+else
+    ok "hypr-de-setup removes the timer's link"
+fi
+posttrans=$(sed -n '/^%posttrans$/,/^%preun$/p' "$root/packaging/hypr-de.spec")
+grep -qx 'systemctl --global disable --no-reload wayland-env-guard.timer >/dev/null 2>&1 || :' <<<"$posttrans"
+check "$?" 0 "the rpm disables the timer for every user after an upgrade" \
+    "the rpm leaves the timer enabled for every user"
+
+echo
 echo "== check-units.sh reads an OnFailure= on a last line with no newline"
 cp -r "$root/dist" "$work/dist"
 if "$root/packaging/check-units.sh" "$work/dist" >"$work/units.out" 2>&1; then
