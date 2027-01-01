@@ -55,13 +55,14 @@ keep_live_session() {
 }
 
 hyprland_starting() {
-    local dir pid
+    local dir pid changed
     for dir in "$RUN"/hypr/*/; do
         if [[ -e "$dir/hyprland.lock" ]]; then
             read -r pid <"$dir/hyprland.lock"
             [[ "$pid" =~ ^[0-9]+$ && -d "/proc/$pid" ]] && return 0
-        elif [[ -n "$(find "$dir" -maxdepth 0 -newermt "-$SOCKET_WAIT seconds" 2>/dev/null)" ]]; then
-            return 0
+        else
+            changed=$(stat -c %Y "$dir" 2>/dev/null) || continue
+            (( EPOCHSECONDS - changed < SOCKET_WAIT )) && return 0
         fi
     done
     return 1

@@ -211,7 +211,7 @@ shell	dist/libexec/lock-cmd.sh	SC2249	59cc72b1e869ea00	1	case $(sed -n 's/^State
 shell	dist/libexec/lock-cmd.sh	SC2249	af373a1370528612	1	case $(timeout 2 hyprctl getoption misc:allow_session_lock_restore 2>/dev/null | sed -n 1p) in 'int: 0'|'bool: false'|'bool: 0') return 0 ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	d36f305d05e1b71a	1	case $at in ''|*[!0-9]*) continue ;; esac
 shell	dist/libexec/lock-cmd.sh	SC2249	ec1bec66a8ba08e6	1	failsafe) case "$value" in terminate|warn|none) FAILSAFE=$value ;; esac ;;
-shell	dist/libexec/lock-cmd.sh	SC2312	451d86bf8edb565a	2	pids=$(timeout 2 pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)
+shell	dist/libexec/lock-cmd.sh	SC2312	0efacddb64754f21	2	pids=$(timeout "$pgrep_timeout" pgrep -u "$(id -u)" -x "$(locker_names)" 2>/dev/null)
 shell	dist/libexec/lock-cmd.sh	SC2312	9a08ddf20745f54b	1	loginctl terminate-user "$(id -u)"
 shell	dist/libexec/lock-cmd.sh	SC2312	e4767f3c509eaa25	1	while [ "$tries" -gt 0 ] && [ "$(now)" -lt "$give_up" ]; do
 shell	dist/libexec/lock-cmd.sh	SC2312	f0b7a97287860043	1	if journal_ok && [ "$(stat -L -c '%d:%i' "/proc/$$/fd/2" 2>/dev/null)" != "${JOURNAL_STREAM:-}" ]; then
@@ -304,7 +304,6 @@ shell	dist/libexec/wayland-env-guard	SC2292	7aa790b72b44f3ba	1	if [ "$(env_get X
 shell	dist/libexec/wayland-env-guard	SC2292	b0b1c5dfde17a231	1	if [ "$(env_get WAYLAND_DISPLAY)" != "$sock" ]; then
 shell	dist/libexec/wayland-env-guard	SC2292	cb71d71f402985c1	1	if [ "$repointed" = 1 ]; then
 shell	dist/libexec/wayland-env-guard	SC2292	cf7c40b9fabf91b6	1	if [ -z "${sock:-}" ] || ! probe "$RUN/$sock"; then
-shell	dist/libexec/wayland-env-guard	SC2292	e1c4d12dfc6b0211	1	if [ -n "$cur" ] && probe "$RUN/$cur"; then
 shell	dist/libexec/wayland-env-guard	SC2312	5069dc6793a5884e	1	read -r sig sock < <(hyprctl instances -j 2>/dev/null | python3 -c '
 shell	dist/libexec/wayland-env-guard	SC2312	58f2cfbd04998451	1	[ -n "$(env_get HYPRLAND_INSTANCE_SIGNATURE)" ] && heal_portals 0
 shell	dist/libexec/wayland-env-guard	SC2312	7aa790b72b44f3ba	1	if [ "$(env_get XDG_CURRENT_DESKTOP)" != "Hyprland" ]; then
@@ -690,11 +689,10 @@ shell	tests/lock-policy.sh	SC2086	c5c817b4d9fb48a4	1	set -- $case
 shell	tests/lock-policy.sh	SC2248	d270b80cd8fb3fd4	1	LOCK_POLICY_COMPOSITOR_LOCKED=true run_lock $mode
 shell	tests/lock-policy.sh	SC2249	649822f167589da0	1	case $(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' "/proc/$1/status" 2>/dev/null) in ''|Z|X) return 0 ;; esac
 shell	tests/lock-policy.sh	SC2310	08810140919f41ed	1	[ "$(knob blank_timeout)" = 30 ] || {
-shell	tests/lock-policy.sh	SC2310	08d478478240638c	3	while ! gone "$pid" && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2310	0c90552776f773b0	1	out=$(run_restarter FIXTURE_LOCKED=false || true)
 shell	tests/lock-policy.sh	SC2310	0ef82862de6fb009	2	[ "$(watchers)" = 0 ] || { echo "the watcher outlived an unlocked session" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	1508ec8c6fd436e0	1	[ "$(watchers)" = 1 ] || { echo "a second watcher for the same display kept running" >&2; exit 1; }
-shell	tests/lock-policy.sh	SC2310	27d0187a6cfc81df	2	until [ -s "$work/zombie" ] && gone "$(cat "$work/zombie")" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+shell	tests/lock-policy.sh	SC2310	1e31dbd5dd870106	3	while ! gone "$pid" && [ "$i" -lt "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2310	2cc0ae0dc5f764f1	1	[ "$(watchers)" = 0 ] || { echo "a watcher outlived an unlocked session" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	3e4a4f92544c077b	1	run_restarter FIXTURE_LOCKED=false FIXTURE_HYPRCTL_BROKEN=1 >/dev/null || true
 shell	tests/lock-policy.sh	SC2310	3f6142fa31806856	1	[ "$(knob lock_timeout)" = 180 ] || {
@@ -702,23 +700,22 @@ shell	tests/lock-policy.sh	SC2310	48154e6d00a6f43b	1	[ "$(knob suspend_timeout)"
 shell	tests/lock-policy.sh	SC2310	4abb9b3a07b755d8	1	[ "$(watchers)" = 1 ] || { echo "expected exactly one watcher after the respawn, got $(watchers)" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	4da773e72022a653	1	has_line "$sblock" "$want" || {
 shell	tests/lock-policy.sh	SC2310	500e9af616dd1ccf	1	[ "$(watchers)" = 0 ] || { echo "the plain-process watcher outlived an unlocked session" >&2; exit 1; }
-shell	tests/lock-policy.sh	SC2310	54288a7fa7d66519	6	until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
-shell	tests/lock-policy.sh	SC2310	562df410bb4f5ade	2	until [ "$(watchers)" = 2 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2310	71be34d10c2f6973	1	[ "$(watchers)" = 2 ] || { echo "a second session on another display got no watcher of its own" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	7418a506d920d013	2	[ -n "$second" ] && ! gone "$second" || { echo "no respawned locker is alive" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	7a1d7371bd483769	1	[ "$(watchers)" = 1 ] || { echo "a request on a locked session did not restart a lost watcher" >&2; exit 1; }
-shell	tests/lock-policy.sh	SC2310	8546a31ec0fc9aa7	4	until [ "$(watchers)" = 1 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
-shell	tests/lock-policy.sh	SC2310	8603a6a480ce54c4	16	until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
-shell	tests/lock-policy.sh	SC2310	8851ccf8a9f514d3	14	until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+shell	tests/lock-policy.sh	SC2310	a7d5b35a18209f0a	2	until [ -s "$work/zombie" ] && gone "$(cat "$work/zombie")" || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2310	a7e2f6b09aba22a2	1	[ "$(watchers)" = 0 ] || { echo "the watcher kept running after Hyprland exited" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	aaf1d25e7e2c324a	1	[ "$(watchers)" = 1 ] || { echo "expected exactly one plain-process watcher, got $(watchers)" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	b95763faeb3f1bae	2	if ! run_restarter FIXTURE_LOCKED=true >/dev/null 2>&1; then
+shell	tests/lock-policy.sh	SC2310	b982c21b1d5d6f30	2	until [ "$(watchers)" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2310	c1f0cc44d5ea975e	1	run_restarter FIXTURE_LOCKED=false >/dev/null || true
 shell	tests/lock-policy.sh	SC2310	c36199b16e5ca6bd	1	[ "$(watchers)" = 1 ] || { echo "with no user manager a lock started no watcher for its locker" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2310	cd4ff3d5fbaf125b	1	out=$(run_restarter FIXTURE_LOCKED=false FIXTURE_ACTIVE=1 FIXTURE_FAILED=0 || true)
 shell	tests/lock-policy.sh	SC2310	e29bd14e15183297	1	has_line "$block" "$want" || {
 shell	tests/lock-policy.sh	SC2310	e3bd778c0055fd3a	1	[ "$(watchers)" = 1 ] || { echo "a scoped watcher launch that failed left no watcher" >&2; exit 1; }
+shell	tests/lock-policy.sh	SC2310	e7ad0c819d63b12f	20	until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2310	f1fb0c1c83856359	1	run_restarter FIXTURE_LOCKED=true >/dev/null || true
+shell	tests/lock-policy.sh	SC2310	fc1ed2242fe7ee96	20	until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2310	fe6efc0391813334	1	has_line "$lblock" "$want" || {
 shell	tests/lock-policy.sh	SC2310	fee859973281562e	3	[ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	05f885f67423fbfa	1	JOURNAL_STREAM=$(stat -L -c '%d:%i' "$work/stderr") LOCK_POLICY_SCOPE_STATUS=1 run_lock
@@ -726,42 +723,38 @@ shell	tests/lock-policy.sh	SC2312	08810140919f41ed	1	[ "$(knob blank_timeout)" =
 shell	tests/lock-policy.sh	SC2312	0ef82862de6fb009	2	[ "$(watchers)" = 0 ] || { echo "the watcher outlived an unlocked session" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	1508ec8c6fd436e0	1	[ "$(watchers)" = 1 ] || { echo "a second watcher for the same display kept running" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	2383f865a9a25b6f	1	[ "$(grep -cE '^[[:space:]]*ignore_inhibit=true$' "$conf")" = 2 ] || {
-shell	tests/lock-policy.sh	SC2312	27d0187a6cfc81df	1	until [ -s "$work/zombie" ] && gone "$(cat "$work/zombie")" || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	28c5368fdcbb7788	6	[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
 shell	tests/lock-policy.sh	SC2312	2cc0ae0dc5f764f1	1	[ "$(watchers)" = 0 ] || { echo "a watcher outlived an unlocked session" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	38f6e8d39b49ecf5	1	printf '%s' "$1" | grep -q "^ $(printf '%s' "$2" | sed 's/[$]/\\$/g')"
 shell	tests/lock-policy.sh	SC2312	3f6142fa31806856	1	[ "$(knob lock_timeout)" = 180 ] || {
-shell	tests/lock-policy.sh	SC2312	442c6fcfdf83567c	1	until [ "$(grep -cvx "$first" "$LOCK_POLICY_HOLDERS")" -ge 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	48154e6d00a6f43b	1	[ "$(knob suspend_timeout)" = 900 ] || {
 shell	tests/lock-policy.sh	SC2312	4abb9b3a07b755d8	2	[ "$(watchers)" = 1 ] || { echo "expected exactly one watcher after the respawn, got $(watchers)" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	500e9af616dd1ccf	1	[ "$(watchers)" = 0 ] || { echo "the plain-process watcher outlived an unlocked session" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	50e88c09ac4dcda0	2	echo "both requests must succeed, got $(cat "$work/race.a") $(cat "$work/race.b")" >&2; exit 1; }
-shell	tests/lock-policy.sh	SC2312	54288a7fa7d66519	3	until [ "$(watchers)" = 0 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
-shell	tests/lock-policy.sh	SC2312	562df410bb4f5ade	1	until [ "$(watchers)" = 2 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
-shell	tests/lock-policy.sh	SC2312	5b62320e57c38fa7	3	until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	5eedfad7fe297c5e	1	ln -s "$(command -v timeout)" "$work/system/timeout"
 shell	tests/lock-policy.sh	SC2312	66f7241ec9ca781c	1	if [ "$(stat -c '%u' "$lock_conf")" != 0 ]; then
 shell	tests/lock-policy.sh	SC2312	681bbe39f7f1c6ba	5	kill -9 "$(head -n1 "$LOCK_POLICY_HOLDERS")"
 shell	tests/lock-policy.sh	SC2312	6c9a32cbbfa22959	1	[ "$(grep -c '^swaylock:locked$' "$LOCK_POLICY_LOG")" = 1 ] || {
 shell	tests/lock-policy.sh	SC2312	71be34d10c2f6973	1	[ "$(watchers)" = 2 ] || { echo "a second session on another display got no watcher of its own" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	7a1d7371bd483769	1	[ "$(watchers)" = 1 ] || { echo "a request on a locked session did not restart a lost watcher" >&2; exit 1; }
-shell	tests/lock-policy.sh	SC2312	8546a31ec0fc9aa7	2	until [ "$(watchers)" = 1 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
-shell	tests/lock-policy.sh	SC2312	8603a6a480ce54c4	8	until [ "$(watchers)" = 1 ] || [ "$i" -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
-shell	tests/lock-policy.sh	SC2312	8851ccf8a9f514d3	7	until [ "$(watchers)" = 0 ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+shell	tests/lock-policy.sh	SC2312	89a3ddcaec4f18e9	1	until [ "$(grep -cvx "$first" "$LOCK_POLICY_HOLDERS")" -ge 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	90bfc6286d1fa470	2	echo "both racing runs must succeed, got $(cat "$work/race.a") $(cat "$work/race.b")" >&2; exit 1; }
+shell	tests/lock-policy.sh	SC2312	a7d5b35a18209f0a	1	until [ -s "$work/zombie" ] && gone "$(cat "$work/zombie")" || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	a7e2f6b09aba22a2	1	[ "$(watchers)" = 0 ] || { echo "the watcher kept running after Hyprland exited" >&2; exit 1; }
 shell	tests/lock-policy.sh	SC2312	aaf1d25e7e2c324a	2	[ "$(watchers)" = 1 ] || { echo "expected exactly one plain-process watcher, got $(watchers)" >&2; exit 1; }
+shell	tests/lock-policy.sh	SC2312	b982c21b1d5d6f30	1	until [ "$(watchers)" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
+shell	tests/lock-policy.sh	SC2312	bb76b2573606f326	5	until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	c36199b16e5ca6bd	1	[ "$(watchers)" = 1 ] || { echo "with no user manager a lock started no watcher for its locker" >&2; exit 1; }
-shell	tests/lock-policy.sh	SC2312	c834144997806b3a	1	until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 250 ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	c9efab1ff4da6a4c	1	if [ "$(id -u)" -eq 0 ]; then chown 0:0 "$lock_conf"; else sudo -n chown 0:0 "$lock_conf"; fi
 shell	tests/lock-policy.sh	SC2312	d685394410ca69e1	1	if [ "$(id -u)" -eq 0 ] || sudo -n true 2>/dev/null; then
 shell	tests/lock-policy.sh	SC2312	dc84b2bbd5ad74a3	1	if [ "$(id -u)" -eq 0 ]; then
 shell	tests/lock-policy.sh	SC2312	e16f6fb096b571fc	4	[ "$(cat "$work/race.a") $(cat "$work/race.b")" = "0 0" ] || {
 shell	tests/lock-policy.sh	SC2312	e33c053a02444bdf	1	cp "$(command -v timeout)" "$work/no-toggle/timeout"
 shell	tests/lock-policy.sh	SC2312	e3bd778c0055fd3a	1	[ "$(watchers)" = 1 ] || { echo "a scoped watcher launch that failed left no watcher" >&2; exit 1; }
+shell	tests/lock-policy.sh	SC2312	e7ad0c819d63b12f	10	until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	e9544ed312ecdd4b	4	[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 1 ] || {
-shell	tests/lock-policy.sh	SC2312	ef6a7533dd76841e	1	until [ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || [ "$i" -ge 150 ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	f1892a04dbf9010c	1	[ "$(grep -c 'cannot list screen lockers' "$LOCK_POLICY_JOURNAL")" = 1 ] || {
+shell	tests/lock-policy.sh	SC2312	fc1ed2242fe7ee96	10	until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
 shell	tests/lock-policy.sh	SC2312	fee859973281562e	3	[ "$(watchers)" = 1 ] || { echo "a lock started no watcher for its locker" >&2; exit 1; }
 shell	tests/lock-policy.sh	suppression	128b87bfb50ff992	1	# shellcheck disable=SC2086 # deliberate: lock_shell may carry an option
 shell	tests/media-stream.sh	SC2015	1ecbddfc1cc2da6f	1	[ "$elapsed" -lt 2000 ] && ok "returned promptly (${elapsed} ms)" || bad "hung for ${elapsed} ms"

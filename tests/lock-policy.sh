@@ -1028,6 +1028,7 @@ late_answer() {
         -) fallback= ;;
         background) fallback='swaylock \&' ;;
         takes-over) fallback=swaylock refused=0 ;;
+        *) ;;
     esac
     mk_lock "$fallback" terminate '' 0 2
     yes stall | head -n "$silent_asks" > "$work/stalls"
@@ -1072,10 +1073,10 @@ $ended" ;;
 scripted="$work/scripted"
 rows=0
 late_runs=
-while read -r row; do
+while read -r restore_setting budget fallback pgrep_lists silent_asks pgrep_failures want_status want_log; do
     rows=$((rows + 1))
-    # shellcheck disable=SC2086
-    (late_answer $row "$rows") > "$work/late-$rows.out" 2>&1 &
+    (late_answer "$restore_setting" "$budget" "$fallback" "$pgrep_lists" "$silent_asks" "$pgrep_failures" \
+        "$want_status" "$want_log" "$rows") > "$work/late-$rows.out" 2>&1 &
     late_runs="$late_runs $!"
 done <<'LATE_ANSWERS'
 false free - 0 6 20 0 kept
@@ -1132,6 +1133,15 @@ assert_log 'loginctl:terminate-session 7'
 rm -f "$marker"
 echo "the deadline failsafe does not end a locked session that another attempt is still recovering, and ends an unlocked one"
 
+await_watchers() {
+    i=0
+    running=$(watchers)
+    while [ "$running" != "$1" ] && [ "$i" -lt "$poll_limit" ]; do
+        sleep 0.1
+        i=$((i + 1))
+        running=$(watchers)
+    done
+}
 mk_lock '' terminate '' 1 2
 rm -rf "$lockfile" "$marker" "$respawns" "$stalls"
 : > "$LOCK_POLICY_LOG"
@@ -1139,15 +1149,18 @@ rm -rf "$lockfile" "$marker" "$respawns" "$stalls"
 LOCK_POLICY_EXTRA_PATH="$scripted" LOCK_POLICY_HYPRCTL_STALLS=$stalls LOCK_POLICY_LOCK_FILE=$lockfile \
     LOCK_POLICY_VIGIL_LOCKS=1 LOCK_POLICY_VIGIL_HOLDS=1 run_lock
 assert_status 0
-i=0
-until [ "$(watchers)" = 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
+await_watchers 1
 read -r uptime _ < /proc/uptime
 printf '%s\n' "${uptime%.*}" "${uptime%.*}" > "$respawns"
 first=$(head -n1 "$LOCK_POLICY_HOLDERS")
 kill -9 "$first"
+second=
 i=0
-until [ "$(grep -cvx "$first" "$LOCK_POLICY_HOLDERS")" -ge 1 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
-second=$(grep -vx "$first" "$LOCK_POLICY_HOLDERS" | head -n1)
+while [ -z "$second" ] && [ "$i" -lt "$poll_limit" ]; do
+    sleep 0.1
+    i=$((i + 1))
+    second=$(sed "/^$first\$/d" "$LOCK_POLICY_HOLDERS")
+done
 sleep 2
 printf 'stall\n%.0s' 1 2 3 4 5 6 > "$stalls"
 { echo list; yes fail | head -n 8; } > "$work/pgrep-answers"
@@ -1157,11 +1170,11 @@ until grep -q '^loginctl:' "$LOCK_POLICY_LOG" || [ "$i" -ge "$poll_limit" ]; do 
 grep -q 'does not show that its locker is gone; leaving the lock alone' "$LOCK_POLICY_JOURNAL" || {
     echo "on its second pass the watcher took a locker of its first pass for one that Hyprland had just refused:" >&2
     cat "$LOCK_POLICY_JOURNAL" >&2; exit 1; }
-[ "$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG")" = 2 ] || {
+started=$(grep -c '^vigil-lock:' "$LOCK_POLICY_LOG" || true)
+[ "$started" = 2 ] || {
     echo "the watcher respawned past its budget:" >&2; cat "$LOCK_POLICY_LOG" >&2; exit 1; }
 rm -rf "$lockfile" "$marker" "$respawns" "$stalls" "$work/pgrep-answers"
-i=0
-until [ "$(watchers)" = 0 ] || [ "$i" -ge "$poll_limit" ]; do sleep 0.1; i=$((i + 1)); done
+await_watchers 0
 stop_holders
 mk_lock
 echo "each pass of the watcher forgets the lockers that an earlier pass started"
