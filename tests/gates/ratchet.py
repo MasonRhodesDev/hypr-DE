@@ -129,21 +129,29 @@ def kept_lines(before, now):
     return {a + i: b + i for a, b, size in blocks for i in range(size)}
 
 
-def in_place(text, candidate, before, now):
-    """Whether the candidate is the statement with this text, edited inside: each stands once in its file, and the first and
-    last line and the lines around them are unchanged. So a statement nested in the old one, or elsewhere, never is."""
-    old, new = before.copies(text), now.copies(candidate)
-    if len(old) != 1 or len(new) != 1:
-        return False
-    (first, last), (new_first, new_last) = old[0], new[0]
-    kept = kept_lines(before, now)
-    return [kept.get(n) for n in (first - 1, first, last, last + 1)] == [new_first - 1, new_first, new_last, new_last + 1]
+def likeness(text, other):
+    return difflib.SequenceMatcher(None, other, text, autojunk=False).ratio()
+
+
+def edited(text, before, now):
+    """What the statement with this text became when it was edited inside, or None. Each text stands once in its file, they are
+    alike, and the first and last line and the lines around them are unchanged. So a statement elsewhere never is it."""
+    places = before.copies(text)
+    if len(places) != 1:
+        return None
+    first, last = places[0]
+    start, *others = [kept_lines(before, now).get(n) for n in (first - 1, first, last, last + 1)]
+    if start is None or None in others or (others[0], others[2]) != (start + 1, others[1] + 1):
+        return None
+    became = normalised("\n".join(now.framed[others[0] : others[1] + 1]))
+    return became if len(now.copies(became)) == 1 and likeness(text, became) >= SAME_LINE else None
 
 
 @functools.cache
-def recorded_source(row, revision):
-    """The row's file as the newest first-parent commit that still has the text has it, from the commit before the row was
-    written on. Empty when the text was ever in it more than once, since then the place of the row's findings is not known."""
+def landed(row, revision, now):
+    """The row's text as --update would have left it had every first-parent commit up to the revision run it, and the newest of
+    those versions of the file that has it. They start at the commit before the row was written and end before the version that
+    is the file now. No version when the text was ever in it more than once, since then the place of its findings is not known."""
     path, key, text = row.split("\t")[1], row.rsplit("\t", 2)[0] + "\t", row.rsplit("\t", 1)[1]
     log = ("log", "--first-parent", "--format=%H")
     written = git(*log, "-1", f"-S{row}", revision, "--", BASELINE).stdout.strip()
@@ -151,32 +159,30 @@ def recorded_source(row, revision):
     newest = Source([])
     for commit in (f"{written}^", written, *later) if written else ():
         source = Source(git("show", f"{commit}:{path}").stdout.splitlines())
+        if newest.lines and source.lines == now.lines:
+            break
         copies = len(source.copies(text))
         if copies > 1:
-            return Source([])
-        if copies and any(line.startswith(key) for line in git("show", f"{commit}:{BASELINE}").stdout.splitlines()):
-            newest = source
+            return text, Source([])
+        became = text if copies else edited(text, newest, source)
+        if became and any(line.startswith(key) for line in git("show", f"{commit}:{BASELINE}").stdout.splitlines()):
+            text, newest = became, source
         elif newest.lines:
             break
-    return newest
+    return text, newest
 
 
-def successors(text, candidates, source, before):
-    """The candidates an edit made of a line with this text, most alike first. When the text is still in the file, squeezed,
-    those are the candidates that share some of its characters, so a statement a formatter wrapped, joined or wrote out over
-    any number of lines keeps its finding. Otherwise they are those on the lines of the file most like the text now, so an
-    edited line keeps its finding, or else the statement of any length that was edited where it stands (see in_place)."""
-    matcher = difflib.SequenceMatcher(None, autojunk=False)
-    matcher.set_seq2(text)
-
-    def likeness(other):
-        matcher.set_seq1(other)
-        return matcher.ratio()
-
+def heirs(text, candidates, source):
+    """The candidates that hold the finding of a line with this text. When the text is still in the file, squeezed, those are
+    the candidates that share some of its characters, so a statement a formatter wrapped, joined or wrote out over any number
+    of lines keeps its finding. Otherwise they are those on the lines of the file most like the text now, so an edited line
+    keeps its finding."""
     old = source.places(text)
     held = [c for c in candidates if any(a.start < b.stop and b.start < a.stop for a in old for b in source.places(c))]
     if held:
-        return sorted(held, key=lambda c: (-likeness(c), c))
+        return held
+    matcher = difflib.SequenceMatcher(None, autojunk=False)
+    matcher.set_seq2(text)
     runs = spans(source.lines)
     best, score = (text, 1.0) if text in runs else (None, 0.0)
     for other in [] if best else sorted(runs):
@@ -184,11 +190,22 @@ def successors(text, candidates, source, before):
         # the cheap upper bounds first, so a long file costs little once a close run is found
         if matcher.real_quick_ratio() > score and matcher.quick_ratio() > score and matcher.ratio() > score:
             best, score = other, matcher.ratio()
-    if best is not None and score >= SAME_LINE:
-        held = [c for c in candidates if any(set(a) & set(b) for a in runs[best] for b in runs.get(c, ()))]
+    if best is None or score < SAME_LINE:
+        return []
+    return [c for c in candidates if any(set(a) & set(b) for a in runs[best] for b in runs.get(c, ()))]
+
+
+def successors(text, candidates, source, before):
+    """The candidates an edit made of a line with this text, most alike first: its heirs, or else those of the text that landed
+    edits made of it (see landed), or else the statement of any length that was edited where it stands (see edited)."""
+    held = heirs(text, candidates, source)
     if not held and not source.copies(text):
-        held = [c for c in candidates if likeness(c) >= SAME_LINE and in_place(text, c, before(), source)]
-    return sorted(held, key=lambda c: (-likeness(c), c))
+        now, version = before(source)
+        held = heirs(now, candidates, source) if now != text else []
+        if not held and not source.copies(now):
+            became = edited(now, version, source)
+            held = [c for c in candidates if became and squeezed(c) == squeezed(became)]
+    return sorted(held, key=lambda c: (-likeness(text, c), c))
 
 
 def count(table, key):
@@ -202,7 +219,7 @@ def grown_rows(base):
         spare = count(before, old) - count(after, old)
         new = {after[key][5]: key for key in grown if key[:3] == old[:3] and grown[key] > 0}
         text = in_tree(old[1]) if new else None
-        for moved in successors(before[old][5], new, Source(text.splitlines()), functools.partial(recorded_source, "\t".join(before[old]), base)) if text else []:
+        for moved in successors(before[old][5], new, Source(text.splitlines()), functools.partial(landed, "\t".join(before[old]), base)) if text else []:
             shift = min(spare, grown[new[moved]])
             grown[new[moved]] -= shift
             spare -= shift

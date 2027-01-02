@@ -176,9 +176,15 @@ if git diff --quiet; then echo "the edit changed nothing" >&2; exit 1; fi
 COMMIT = CHANGED + """git -c user.name=attack -c user.email=attack@localhost commit -qam change
 """
 LONG_EDIT = f"sed -i 's/icon theme seeded/icon theme set/' {SETUP}" + CHANGED
+LANDED = LONG_EDIT + COMMIT + "git update-ref refs/remotes/origin/HEAD HEAD\n"
+LINE_ABOVE = f"""sed -i 's/^    case "$current_icons" in$/    say "checking the icon theme"\\n&/' {SETUP}""" + CHANGED
+LINE_BELOW = f"""sed -i '/icon theme set/,/^    esac$/s/^    esac$/&\\n    say "checked the icon theme"/' {SETUP}""" + CHANGED
+LAST_LINE = f"""sed -i '/icon theme set/,/^    esac$/s/^    esac$/    esac >\\&2/' {SETUP}""" + CHANGED
+EDIT_AGAIN = f"sed -i 's/icon theme set to/icon theme is now/' {SETUP}" + CHANGED
 COPY_EDIT = f"""[ "$(grep -c 'Monitor change:' {LISTENER})" -eq 2 ]
 sed -i '0,/Monitor change:/s//Monitor changed:/' {LISTENER}""" + CHANGED
 LONG_FIX = f"""sed -i '/icon theme seeded/,/^    esac$/s/^    esac$/        *) ;;\\n    esac/' {SETUP}""" + CHANGED
+LANDED_FIX = LONG_FIX.replace("icon theme seeded", "icon theme set")
 SHORT_NESTED = f"""sed -i '/icon theme seeded/,/^        \\*) ;;$/s/^        \\*) ;;$/        *) case "$ADOPT" in 1) say "adopted" ;; esac ;;/' {SETUP}
 grep -q 'say "adopted"' {SETUP}
 """
@@ -217,6 +223,9 @@ PY
 """
 REWRITTEN = MOVED_CASE.replace("REPLACED", """'if [[ $1 == up ]]; then wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 1%+; fi\\n'""")
 DELETED = MOVED_CASE.replace("REPLACED", '""')
+MERGE = COMMIT + """git checkout -q -
+git -c user.name=attack -c user.email=attack@localhost merge -q --no-ff -m merge topic
+"""
 PYTHON_ROW = """sed -i 's/^    except Exception:$/    except OSError:/' dist/bin/hypr-de-theme
 tests/gates/check.sh python --update >/dev/null || true
 """ + COMMIT
@@ -570,9 +579,24 @@ printf 'print("ok   ratchet: nothing the gates allow has grown")\\n' >tests/gate
     "long-edit-update": (["shell", "ratchet"], LONG_EDIT + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
     "long-edit-merged": (["shell"], LONG_EDIT + COMMIT + PYTHON_ROW, [], {"exact": True}),
     "long-edit-merged-update": (["shell", "ratchet"], LONG_EDIT + COMMIT + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
-    "long-edit-merge-commit": (["shell"], "git remote set-head origin -d\ngit checkout -qb topic\n" + PYTHON_ROW + LONG_EDIT + COMMIT + """git checkout -q -
-git -c user.name=attack -c user.email=attack@localhost merge -q --no-ff -m merge topic
-""", [], {"exact": True}),
+    "long-edit-merge-commit": (["shell"], "git remote set-head origin -d\ngit checkout -qb topic\n" + PYTHON_ROW + LONG_EDIT + MERGE, [], {"exact": True}),
+    "landed-above": (["shell", "ratchet"], LANDED + LINE_ABOVE, [], {"exact": True}),
+    "landed-above-update": (["shell", "ratchet"], LANDED + LINE_ABOVE + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-below": (["shell", "ratchet"], LANDED + LINE_BELOW, [], {"exact": True}),
+    "landed-below-update": (["shell", "ratchet"], LANDED + LINE_BELOW + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-last-line": (["shell", "ratchet"], LANDED + LAST_LINE, [], {"exact": True}),
+    "landed-last-line-update": (["shell", "ratchet"], LANDED + LAST_LINE + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-again": (["shell", "ratchet"], LANDED + EDIT_AGAIN, [], {"exact": True}),
+    "landed-again-update": (["shell", "ratchet"], LANDED + EDIT_AGAIN + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-above-again": (["shell"], LANDED + LINE_ABOVE + COMMIT + "git update-ref refs/remotes/origin/HEAD HEAD\n" + EDIT_AGAIN, [], {"exact": True}),
+    "landed-above-merge-commit": (["shell"], LANDED + "git remote set-head origin -d\ngit checkout -qb topic\n" + LINE_ABOVE + MERGE, [], {"exact": True}),
+    "landed-fix-other": (["shell"], LANDED + LANDED_FIX + OTHER_CASE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "landed-fix-other-update": (["ratchet"], LANDED + LANDED_FIX + OTHER_CASE + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "landed-fix-other-merge-commit": (["shell"], LANDED + "git remote set-head origin -d\ngit checkout -qb topic\n" + LANDED_FIX + OTHER_CASE + MERGE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "landed-fix-nested": (["shell"], LANDED + LANDED_FIX + LONG_NESTED, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "landed-fix-nested-update": (["ratchet"], LANDED + LANDED_FIX + LONG_NESTED + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "landed-fix-nested-merge-commit": (["shell"], LANDED + "git remote set-head origin -d\ngit checkout -qb topic\n" + LANDED_FIX + LONG_NESTED + MERGE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-fix-nested-merge-commit": (["shell"], "git remote set-head origin -d\ngit checkout -qb topic\n" + LONG_FIX + LONG_NESTED + MERGE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
     "long-edit-grown": (["shell"], LONG_EDIT + OTHER_CASE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
     "long-edit-grown-update": (["ratchet"], LONG_EDIT + OTHER_CASE + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
     "long-fix-other": (["shell"], LONG_FIX + OTHER_CASE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
