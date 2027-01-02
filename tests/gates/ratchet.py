@@ -42,7 +42,7 @@ SAME_LINE = 0.6
 
 
 def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    return subprocess.run(["git", *args], capture_output=True, text=True, errors="surrogateescape", check=False)
 
 
 def at_base(base, path):
@@ -91,38 +91,99 @@ def squeezed(text):
     return re.sub(r"\\(?=\n|$)|[\s;]", "", text)
 
 
+class Source:
+    """A file's lines, and where a text runs in them once both are squeezed."""
+
+    def __init__(self, lines):
+        self.lines = tuple(lines)
+        self.whole, self.firsts, self.lasts, self.framed, self.found = "", {}, {}, ["\n"], {}
+        for line in self.lines:
+            part = squeezed(line)
+            if part:
+                self.firsts[len(self.whole)] = len(self.framed)
+                self.whole += part
+                self.lasts[len(self.whole)] = len(self.framed)
+                self.framed.append(line)
+        self.framed.append("\n\n")
+
+    def places(self, text):
+        """Where the squeezed text runs in the squeezed file, as ranges of its characters."""
+        if text not in self.found:
+            sought, found = squeezed(text), []
+            at = self.whole.find(sought) if sought else -1
+            while at >= 0:
+                found.append(range(at, at + len(sought)))
+                at = self.whole.find(sought, at + 1)
+            self.found[text] = found
+        return self.found[text]
+
+    def copies(self, text):
+        """The first and last line of each run of whole lines that holds the text alone, squeezed, as indexes into framed."""
+        return [(self.firsts[p.start], self.lasts[p.stop]) for p in self.places(text) if p.start in self.firsts and p.stop in self.lasts]
+
+
 @functools.cache
-def squeezed_file(lines):
-    return squeezed("\n".join(lines))
+def kept_lines(before, now):
+    """Which line of the file now each unchanged line of the file before is, blank lines aside."""
+    blocks = difflib.SequenceMatcher(None, before.framed, now.framed, autojunk=False).get_matching_blocks()
+    return {a + i: b + i for a, b, size in blocks for i in range(size)}
 
 
-def places(text, whole):
-    """Where the squeezed text runs in the squeezed file, as ranges of its characters."""
-    found, at = [], whole.find(text) if text else -1
-    while at >= 0:
-        found.append(range(at, at + len(text)))
-        at = whole.find(text, at + 1)
-    return found
+def likeness(text, other):
+    return difflib.SequenceMatcher(None, other, text, autojunk=False).ratio()
 
 
-def successors(text, candidates, lines):
-    """The candidates an edit made of a line with this text, most alike first. When the text is still in the file, squeezed,
-    those are the candidates that share some of its characters, so a statement a formatter wrapped, joined or wrote out over
-    any number of lines keeps its finding. Otherwise they are those on the lines of the file most like the text now, so an
-    edited line keeps its finding."""
+def edited(text, before, now):
+    """What the statement with this text became when it was edited inside, or None. Each text stands once in its file, they are
+    alike, and the first and last line and the lines around them are unchanged. So a statement elsewhere never is it."""
+    places = before.copies(text)
+    if len(places) != 1:
+        return None
+    first, last = places[0]
+    start, *others = [kept_lines(before, now).get(n) for n in (first - 1, first, last, last + 1)]
+    if start is None or None in others or (others[0], others[2]) != (start + 1, others[1] + 1):
+        return None
+    became = normalised("\n".join(now.framed[others[0] : others[1] + 1]))
+    return became if len(now.copies(became)) == 1 and likeness(text, became) >= SAME_LINE else None
+
+
+@functools.cache
+def landed(row, revision, now):
+    """The row's text as --update would have left it had every first-parent commit up to the revision run it, and the newest of
+    those versions of the file that has it. They start at the commit before the row was written and end before the version that
+    is the file now. No version when the text was ever in it more than once, since then the place of its findings is not known."""
+    path, key, text = row.split("\t")[1], row.rsplit("\t", 2)[0] + "\t", row.rsplit("\t", 1)[1]
+    log = ("log", "--first-parent", "--format=%H")
+    written = git(*log, "-1", f"-S{row}", revision, "--", BASELINE).stdout.strip()
+    later = git(*log, "--reverse", f"{written}..{revision}", "--", path).stdout.split() if written else []
+    newest = Source([])
+    for commit in (f"{written}^", written, *later) if written else ():
+        source = Source(git("show", f"{commit}:{path}").stdout.splitlines())
+        if newest.lines and source.lines == now.lines:
+            break
+        copies = len(source.copies(text))
+        if copies > 1:
+            return text, Source([])
+        became = text if copies else edited(text, newest, source)
+        if became and any(line.startswith(key) for line in git("show", f"{commit}:{BASELINE}").stdout.splitlines()):
+            text, newest = became, source
+        elif newest.lines:
+            break
+    return text, newest
+
+
+def heirs(text, candidates, source):
+    """The candidates that hold the finding of a line with this text. When the text is still in the file, squeezed, those are
+    the candidates that share some of its characters, so a statement a formatter wrapped, joined or wrote out over any number
+    of lines keeps its finding. Otherwise they are those on the lines of the file most like the text now, so an edited line
+    keeps its finding."""
+    old = source.places(text)
+    held = [c for c in candidates if any(a.start < b.stop and b.start < a.stop for a in old for b in source.places(c))]
+    if held:
+        return held
     matcher = difflib.SequenceMatcher(None, autojunk=False)
     matcher.set_seq2(text)
-
-    def likeness(other):
-        matcher.set_seq1(other)
-        return matcher.ratio()
-
-    whole = squeezed_file(tuple(lines))
-    old = places(squeezed(text), whole)
-    held = [c for c in candidates if any(a.start < b.stop and b.start < a.stop for a in old for b in places(squeezed(c), whole))]
-    if held:
-        return sorted(held, key=lambda c: (-likeness(c), c))
-    runs = spans(tuple(lines))
+    runs = spans(source.lines)
     best, score = (text, 1.0) if text in runs else (None, 0.0)
     for other in [] if best else sorted(runs):
         matcher.set_seq1(other)
@@ -131,8 +192,20 @@ def successors(text, candidates, lines):
             best, score = other, matcher.ratio()
     if best is None or score < SAME_LINE:
         return []
-    held = [c for c in candidates if any(set(a) & set(b) for a in runs[best] for b in runs.get(c, ()))]
-    return sorted(held, key=lambda c: (-likeness(c), c))
+    return [c for c in candidates if any(set(a) & set(b) for a in runs[best] for b in runs.get(c, ()))]
+
+
+def successors(text, candidates, source, before):
+    """The candidates an edit made of a line with this text, most alike first: its heirs, or else those of the text that landed
+    edits made of it (see landed), or else the statement of any length that was edited where it stands (see edited)."""
+    held = heirs(text, candidates, source)
+    if not held and not source.copies(text):
+        now, version = before(source)
+        held = heirs(now, candidates, source) if now != text else []
+        if not held and not source.copies(now):
+            became = edited(now, version, source)
+            held = [c for c in candidates if became and squeezed(c) == squeezed(became)]
+    return sorted(held, key=lambda c: (-likeness(text, c), c))
 
 
 def count(table, key):
@@ -146,7 +219,7 @@ def grown_rows(base):
         spare = count(before, old) - count(after, old)
         new = {after[key][5]: key for key in grown if key[:3] == old[:3] and grown[key] > 0}
         text = in_tree(old[1]) if new else None
-        for moved in successors(before[old][5], new, text.splitlines()) if text else []:
+        for moved in successors(before[old][5], new, Source(text.splitlines()), functools.partial(landed, "\t".join(before[old]), base)) if text else []:
             shift = min(spare, grown[new[moved]])
             grown[new[moved]] -= shift
             spare -= shift

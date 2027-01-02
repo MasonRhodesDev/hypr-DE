@@ -899,7 +899,19 @@ over the plugin's sources, and `shfmt` with its default flags or with
 that is edited keeps its row as well: when the old text is gone from the
 file, and the one to four lines of the file most like it now (by `difflib`,
 at least 0.6 alike) carry a new finding of the same rule, the row's count
-moves to that text. A fixed line and a new line of the same rule elsewhere in
+moves to that text. A statement longer than four lines keeps its row when it is
+edited inside and stays where it stands: its first and last line and the
+nearest lines around it that are not blank are unchanged, and its text is at
+least 0.6 alike. The gate and the ratchet read where it stood from the main
+branch's history, from the commit before the row was written on. They follow it
+through each version since then by the same test, as if every merged pull
+request had run `--update`. So an edit that was merged without `--update` does
+not make a later change beside the statement fail. An inside edit that also
+changes the statement's first or last line, or a line beside it, in the same
+pull request is reported as a new finding, and so is every edit in a checkout
+without that history. An edit of one copy of a line that is in the
+file more than once is reported as well, since a count does not say which copy
+had the findings. A fixed line and a new line of the same rule elsewhere in
 the file match neither way, since the new line shares no text with the old
 one and the fixed line is still the one most like it. `--update` then writes
 the new text, and the ratchet takes those rewritten rows by the same test, so

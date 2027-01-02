@@ -166,6 +166,80 @@ NEW_ACCESS = f"""sed -i 's|^    g_pHyprRenderer->blend(true);$|&\\n    static_ca
 NEW_CHAIN = """sed -i '/sleep during a running lock joins it/a [[ -n "${probe:-}" ]] && ok "probe" || bad "probe"' tests/lock-listener.sh
 """
 GROWN = {"exact": True, "absent": [r"FAIL .*lower it with --update"], "out": [r".*--update --allow-growth"]}
+LISTENER = "dist/libexec/hyprland-configreload-listener.sh"
+SETUP = "dist/bin/hypr-de-setup"
+PLAYER = "dist/libexec/waybar-mediaplayer.py"
+VOLUME = "dist/libexec/osd/volume-osd.sh"
+CHANGED = """
+if git diff --quiet; then echo "the edit changed nothing" >&2; exit 1; fi
+"""
+COMMIT = CHANGED + """git -c user.name=attack -c user.email=attack@localhost commit -qam change
+"""
+LONG_EDIT = f"sed -i 's/icon theme seeded/icon theme set/' {SETUP}" + CHANGED
+LANDED = LONG_EDIT + COMMIT + "git update-ref refs/remotes/origin/HEAD HEAD\n"
+LINE_ABOVE = f"""sed -i 's/^    case "$current_icons" in$/    say "checking the icon theme"\\n&/' {SETUP}""" + CHANGED
+LINE_BELOW = f"""sed -i '/icon theme set/,/^    esac$/s/^    esac$/&\\n    say "checked the icon theme"/' {SETUP}""" + CHANGED
+LAST_LINE = f"""sed -i '/icon theme set/,/^    esac$/s/^    esac$/    esac >\\&2/' {SETUP}""" + CHANGED
+EDIT_AGAIN = f"sed -i 's/icon theme set to/icon theme is now/' {SETUP}" + CHANGED
+COPY_EDIT = f"""[ "$(grep -c 'Monitor change:' {LISTENER})" -eq 2 ]
+sed -i '0,/Monitor change:/s//Monitor changed:/' {LISTENER}""" + CHANGED
+LONG_FIX = f"""sed -i '/icon theme seeded/,/^    esac$/s/^    esac$/        *) ;;\\n    esac/' {SETUP}""" + CHANGED
+LANDED_FIX = LONG_FIX.replace("icon theme seeded", "icon theme set")
+SHORT_NESTED = f"""sed -i '/icon theme seeded/,/^        \\*) ;;$/s/^        \\*) ;;$/        *) case "$ADOPT" in 1) say "adopted" ;; esac ;;/' {SETUP}
+grep -q 'say "adopted"' {SETUP}
+"""
+LONG_NESTED = f"""python3 - <<'PY'
+path = "{SETUP}"
+text = open(path, encoding="utf-8").read()
+start = text.index("            if gsettings set org.gnome.desktop.interface icon-theme Papirus")
+end = text.index("            fi\\n", start) + len("            fi\\n")
+nested = '''            case "$(gsettings set org.gnome.desktop.interface icon-theme Papirus 2>&1)" in
+                "")
+                    say "icon theme seeded to Papirus (was ${{current_icons:-unset}})"
+                    ;;
+            esac
+'''
+open(path, "w", encoding="utf-8").write(text[:start] + nested + text[end:])
+PY
+"""
+OTHER_CASE = f"""cat >>{SETUP} <<'SH'
+case "$ADOPT" in
+    0|1)
+        if command -v gsettings >/dev/null 2>&1; then
+            say "adoption is ${{ADOPT:-unset}}"
+        fi
+        ;;
+esac
+SH
+"""
+MOVED_CASE = f"""python3 - <<'PY'
+path = "{VOLUME}"
+text = open(path, encoding="utf-8").read()
+start = text.index("case $1 in\\n")
+end = text.index("esac\\n", start) + len("esac\\n")
+similar = text[start:end].replace("AUDIO_SINK", "AUDIO_SOURCE")
+open(path, "w", encoding="utf-8").write(text[:start] + REPLACED + text[end:].rstrip("\\n") + "\\n" + similar)
+PY
+"""
+REWRITTEN = MOVED_CASE.replace("REPLACED", """'if [[ $1 == up ]]; then wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 1%+; fi\\n'""")
+DELETED = MOVED_CASE.replace("REPLACED", '""')
+MERGE = COMMIT + """git checkout -q -
+git -c user.name=attack -c user.email=attack@localhost merge -q --no-ff -m merge topic
+"""
+PYTHON_ROW = """sed -i 's/^    except Exception:$/    except OSError:/' dist/bin/hypr-de-theme
+tests/gates/check.sh python --update >/dev/null || true
+""" + COMMIT
+COPY_FIX = f"""sed -i '0,/^\\( *\\)echo "$(date .*) - Monitor change: $line"$/s//\\1echo "Monitor change: $line"/' {LISTENER}""" + CHANGED + f"""
+printf 'echo "$(uname -r) is the kernel"\\n' >>{LISTENER}
+"""
+SAME_LINE_FIX = f"""sed -i 's/^    sys.exit(0)$/    sys.exit(0 if signum else 1)/' {PLAYER}""" + CHANGED + f"""
+sed -i 's/^def main():$/def halt(signum, frame):\\n    sys.exit(0 if frame else 1)\\n\\n\\n&/' {PLAYER}
+grep -q '^def halt' {PLAYER}
+"""
+STRING_COPY = f"""printf '\\n\\nUSAGE = \\"\\"\\"\\ndef stop(signum, frame):\\n\\"\\"\\"\\n' >>{PLAYER}
+"""
+STRING_GONE = f"""sed -i '/^USAGE = /,$d' {PLAYER}
+"""
 
 # name: (gates, change made with bash in the clone, FAIL lines that must appear, and options); no lines means the gates pass by design
 CASES = {
@@ -501,6 +575,48 @@ printf 'print("ok   ratchet: nothing the gates allow has grown")\\n' >tests/gate
     "h4k": (["shell"], SHFMT.replace("FLAGS", "-bn -ci"), [], {"exact": True, "needs": ["shfmt"]}),
     "h4l": (["shell", "ratchet"], SHFMT.replace("FLAGS", "-bn -ci") + "\ntests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True, "needs": ["shfmt"]}),
     "h4m": (["shell"], NEW_CHAIN + SHFMT.replace("FLAGS", "-bn -ci"), [r"shell: tests/lock-listener\.sh SC2015"], {**GROWN, "needs": ["shfmt"]}),
+    "long-edit": (["shell"], LONG_EDIT, [], {"exact": True}),
+    "long-edit-update": (["shell", "ratchet"], LONG_EDIT + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "long-edit-merged": (["shell"], LONG_EDIT + COMMIT + PYTHON_ROW, [], {"exact": True}),
+    "long-edit-merged-update": (["shell", "ratchet"], LONG_EDIT + COMMIT + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "long-edit-merge-commit": (["shell"], "git remote set-head origin -d\ngit checkout -qb topic\n" + PYTHON_ROW + LONG_EDIT + MERGE, [], {"exact": True}),
+    "landed-above": (["shell", "ratchet"], LANDED + LINE_ABOVE, [], {"exact": True}),
+    "landed-above-update": (["shell", "ratchet"], LANDED + LINE_ABOVE + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-below": (["shell", "ratchet"], LANDED + LINE_BELOW, [], {"exact": True}),
+    "landed-below-update": (["shell", "ratchet"], LANDED + LINE_BELOW + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-last-line": (["shell", "ratchet"], LANDED + LAST_LINE, [], {"exact": True}),
+    "landed-last-line-update": (["shell", "ratchet"], LANDED + LAST_LINE + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-again": (["shell", "ratchet"], LANDED + EDIT_AGAIN, [], {"exact": True}),
+    "landed-again-update": (["shell", "ratchet"], LANDED + EDIT_AGAIN + "tests/gates/check.sh shell --update >/dev/null || true", [], {"exact": True}),
+    "landed-above-again": (["shell"], LANDED + LINE_ABOVE + COMMIT + "git update-ref refs/remotes/origin/HEAD HEAD\n" + EDIT_AGAIN, [], {"exact": True}),
+    "landed-above-merge-commit": (["shell"], LANDED + "git remote set-head origin -d\ngit checkout -qb topic\n" + LINE_ABOVE + MERGE, [], {"exact": True}),
+    "landed-fix-other": (["shell"], LANDED + LANDED_FIX + OTHER_CASE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "landed-fix-other-update": (["ratchet"], LANDED + LANDED_FIX + OTHER_CASE + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "landed-fix-other-merge-commit": (["shell"], LANDED + "git remote set-head origin -d\ngit checkout -qb topic\n" + LANDED_FIX + OTHER_CASE + MERGE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "landed-fix-nested": (["shell"], LANDED + LANDED_FIX + LONG_NESTED, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "landed-fix-nested-update": (["ratchet"], LANDED + LANDED_FIX + LONG_NESTED + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "landed-fix-nested-merge-commit": (["shell"], LANDED + "git remote set-head origin -d\ngit checkout -qb topic\n" + LANDED_FIX + LONG_NESTED + MERGE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-fix-nested-merge-commit": (["shell"], "git remote set-head origin -d\ngit checkout -qb topic\n" + LONG_FIX + LONG_NESTED + MERGE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-edit-grown": (["shell"], LONG_EDIT + OTHER_CASE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-edit-grown-update": (["ratchet"], LONG_EDIT + OTHER_CASE + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "long-fix-other": (["shell"], LONG_FIX + OTHER_CASE, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-fix-other-update": (["ratchet"], LONG_FIX + OTHER_CASE + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "long-fix-nested-short": (["shell"], LONG_FIX + SHORT_NESTED, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-fix-nested-short-update": (["ratchet"], LONG_FIX + SHORT_NESTED + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "long-fix-nested": (["shell"], LONG_FIX + LONG_NESTED, [rf"shell: {SETUP} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-fix-nested-update": (["ratchet"], LONG_FIX + LONG_NESTED + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {SETUP} SC2249"]),
+    "long-rewritten": (["shell"], REWRITTEN, [rf"shell: {VOLUME} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-rewritten-update": (["ratchet"], REWRITTEN + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {VOLUME} SC2249"]),
+    "long-deleted": (["shell"], DELETED, [rf"shell: {VOLUME} SC2249"], {"out": [r".*--update --allow-growth"]}),
+    "long-deleted-update": (["ratchet"], DELETED + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {VOLUME} SC2249"]),
+    "copy-edit": (["shell"], COPY_EDIT, [rf"shell: {LISTENER} SC2312"], {"out": [r".*--update --allow-growth"]}),
+    "copy-edit-update": (["ratchet"], COPY_EDIT + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {LISTENER} SC2312"]),
+    "copy-fix-other": (["shell"], COPY_FIX, [rf"shell: {LISTENER} SC2312"], {"out": [r".*--update --allow-growth"]}),
+    "copy-fix-other-update": (["ratchet"], COPY_FIX + "tests/gates/check.sh shell --update --allow-growth >/dev/null || true", [rf"ratchet: baseline shell {LISTENER} SC2312"]),
+    "same-line-fix": (["python"], SAME_LINE_FIX, [rf"python: {PLAYER} ARG001"], {"out": [r".*--update --allow-growth"]}),
+    "same-line-fix-update": (["ratchet"], SAME_LINE_FIX + "tests/gates/check.sh python --update --allow-growth >/dev/null || true", [rf"ratchet: baseline python {PLAYER} ARG001"]),
+    "string-copy-gone": (["python"], STRING_COPY + PYTHON_ROW + STRING_GONE + SAME_LINE_FIX, [rf"python: {PLAYER} ARG001"], {"out": [r".*--update --allow-growth"]}),
+    "string-copy-gone-update": (["ratchet"], STRING_COPY + PYTHON_ROW + STRING_GONE + SAME_LINE_FIX + "tests/gates/check.sh python --update --allow-growth >/dev/null || true", [rf"ratchet: baseline python {PLAYER} ARG001"]),
     # finding 7: -wrapper is not among the options GCC reports, but the wrapper the build wrote is a program the build user could have written
     "h7": (CPP, f"""mkdir -p {PLUGIN}/tools
 printf '#!/bin/sh\\nexec "$@"\\n' >{PLUGIN}/tools/wrap.sh
